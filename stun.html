@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STUN 服务器 · EasyPanel</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="stylesheet" href="/console.css">
+  <script src="/stun-settings.js" defer></script>
+  <style>
+    .stun-console .stun-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    .stun-console .stun-panel { min-width: 0; margin: 0; padding: 18px; }
+    .stun-console .stun-panel > header { margin-bottom: 12px; }
+    .stun-console .stun-effective { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+    .stun-console .stun-effective-title, .stun-console .stun-label { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; color: var(--text); }
+    .stun-console .stun-effective-title h3, .stun-console .stun-label label { font-size: 13px; font-weight: 650; }
+    .stun-console .stun-source { font-size: 12px; font-weight: 600; color: var(--accent-hover); }
+    .stun-console .stun-endpoints { display: flex; flex-wrap: wrap; gap: 5px; max-height: 144px; overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+    .stun-console .stun-endpoints li { max-width: 100%; padding: 2px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); overflow-wrap: anywhere; }
+    .stun-console .stun-group { display: grid; gap: 6px; margin-top: 15px; }
+    .stun-console .stun-group + .stun-group { padding-top: 15px; border-top: 1px solid var(--line); }
+    .stun-console .stun-help { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .stun-console .stun-input-row { display: flex; align-items: stretch; gap: 7px; min-width: 0; }
+    .stun-console textarea, .stun-console input, .stun-console select { width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); }
+    .stun-console textarea { min-height: 125px; resize: vertical; font: 13px/1.5 var(--mono); }
+    .stun-console select { text-overflow: ellipsis; }
+    .stun-console input:disabled, .stun-console textarea:disabled, .stun-console select:disabled { background: var(--raised); }
+    .stun-console .stun-selection { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+    .stun-console .stun-order { display: grid; gap: 1px; max-height: 270px; margin: 0; padding: 0; list-style: none; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: var(--line); }
+    .stun-console .stun-order:empty { display: none; }
+    .stun-console .stun-order li { display: grid; grid-template-columns: 2ch minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 5px 7px; background: var(--surface); }
+    .stun-console .stun-order .mono { font-size: 12px; overflow-wrap: anywhere; }
+    .stun-console .stun-position { color: var(--muted); font-size: 11px; text-align: right; }
+    .stun-console .stun-order-actions { display: flex; gap: 3px; }
+    .stun-console .stun-order-actions button { min-width: 32px; min-height: 32px; padding-inline: 5px; font-size: 13px; }
+    .stun-console .stun-input-row button { flex-shrink: 0; }
+    .stun-console .stun-feedback { margin: 0 0 13px; padding: 8px 11px; border-radius: 7px; background: var(--good-bg); color: var(--good); }
+    .stun-console .stun-feedback.is-error { background: var(--error-bg); color: var(--error); }
+    .stun-console .stun-feedback:empty { display: none; }
+    .stun-console .stun-retry { margin: 0 0 13px; }
+    @media (max-width: 980px) { .stun-console .stun-grid { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 470px) {
+      .stun-console .stun-panel { padding: 13px; }
+      .stun-console .page-head { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+      .stun-console .stun-order li { gap: 4px; padding-inline: 4px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="console-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-copy"><strong>EasyPanel</strong><small>家庭网络面板</small></span></a>
+      <p class="sidebar-label">管理</p>
+      <nav class="side-nav" aria-label="主导航">
+        <a class="nav-link" href="/"><span class="nav-icon rules" aria-hidden="true"></span>穿透规则</a>
+        <a class="nav-link is-current" href="/stun" aria-current="page"><span class="nav-icon servers" aria-hidden="true"></span>STUN 服务器</a>
+        <a class="nav-link" href="/diagnostics"><span class="nav-icon diagnostic" aria-hidden="true"></span>网络诊断</a>
+      </nav>
+      <a class="sidebar-foot" href="/logout">退出登录</a>
+    </aside>
+    <div class="console-main">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>STUN 服务器</strong></div>
+        <p class="live-pill" id="stun-connection" role="status">正在连接</p>
+      </header>
+      <main class="content stun-console">
+        <header class="page-head">
+          <div><h1>STUN 服务器</h1><p>分别配置 TCP 和 UDP 的服务器与优先级。规则可单独指定服务器。</p></div>
+          <button class="primary" id="stun-save" form="stun-settings" type="submit" disabled>保存设置</button>
+        </header>
+        <p id="stun-notice" class="stun-feedback" role="status"></p>
+        <p id="stun-error" class="stun-feedback is-error" role="alert"></p>
+        <button id="stun-retry" class="stun-retry" type="button" hidden>重新加载</button>
+        <form id="stun-settings" class="stun-grid" novalidate>
+          <fieldset class="panel stun-panel" id="tcp-settings" aria-labelledby="tcp-title" disabled>
+            <header><h2 id="tcp-title">TCP STUN</h2></header>
+            <div class="stun-effective">
+              <div class="stun-effective-title"><h3>当前生效</h3><p class="stun-source" id="tcp-source">读取中</p></div>
+              <ol class="stun-endpoints mono" id="tcp-effective"></ol>
+            </div>
+            <div class="stun-group">
+              <div class="stun-label"><label for="tcp-policy">启用策略</label></div>
+              <select id="tcp-policy" aria-describedby="tcp-policy-help">
+                <option value="auto">自动选择</option>
+                <option value="custom">自选服务器及优先级</option>
+              </select>
+              <p class="stun-help" id="tcp-policy-help">自动选择依次采用手动、远程或内置列表。</p>
+              <div class="stun-selection" id="tcp-selection" hidden>
+                <div class="stun-label"><label for="tcp-candidate">加入启用列表</label></div>
+                <div class="stun-input-row">
+                  <select id="tcp-candidate"></select>
+                  <button id="tcp-add" type="button" disabled>启用</button>
+                </div>
+                <p class="stun-help" id="tcp-priority-help">按列表从上到下使用。清空列表可停用此协议的全局服务器。</p>
+                <ol class="stun-order" id="tcp-active" aria-label="已启用的 TCP 服务器" aria-describedby="tcp-priority-help"></ol>
+                <p class="stun-help" id="tcp-active-empty">当前未启用任何服务器。</p>
+              </div>
+            </div>
+            <div class="stun-group">
+              <div class="stun-label"><label for="tcp-servers">手动服务器</label><span class="stun-help" id="tcp-count">0 个条目</span></div>
+              <textarea id="tcp-servers" rows="5" spellcheck="false" placeholder="stun.example.com:3478" aria-describedby="tcp-help tcp-count"></textarea>
+              <p class="stun-help" id="tcp-help">每行填写一个主机:端口。手动服务器可加入启用列表。</p>
+            </div>
+            <div class="stun-group">
+              <div class="stun-label"><label for="tcp-feed-url">远程列表地址</label></div>
+              <div class="stun-input-row">
+                <input id="tcp-feed-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false" aria-describedby="tcp-feed-help" placeholder="留空使用默认来源">
+                <button id="tcp-refresh" type="button">立即获取</button>
+              </div>
+              <p class="stun-help" id="tcp-feed-help">填写 HTTPS 文本列表地址。「立即获取」会先保存此来源地址。</p>
+              <p class="stun-help" id="tcp-feed-result">尚未获取远程列表</p>
+              <p class="stun-help mono" id="tcp-feed-source" hidden></p>
+            </div>
+          </fieldset>
+          <fieldset class="panel stun-panel" id="udp-settings" aria-labelledby="udp-title" disabled>
+            <header><h2 id="udp-title">UDP STUN</h2></header>
+            <div class="stun-effective">
+              <div class="stun-effective-title"><h3>当前生效</h3><p class="stun-source" id="udp-source">读取中</p></div>
+              <ol class="stun-endpoints mono" id="udp-effective"></ol>
+            </div>
+            <div class="stun-group">
+              <div class="stun-label"><label for="udp-policy">启用策略</label></div>
+              <select id="udp-policy" aria-describedby="udp-policy-help">
+                <option value="auto">自动选择</option>
+                <option value="custom">自选服务器及优先级</option>
+              </select>
+              <p class="stun-help" id="udp-policy-help">自动选择依次采用手动、远程或内置列表。</p>
+              <div class="stun-selection" id="udp-selection" hidden>
+                <div class="stun-label"><label for="udp-candidate">加入启用列表</label></div>
+                <div class="stun-input-row">
+                  <select id="udp-candidate"></select>
+                  <button id="udp-add" type="button" disabled>启用</button>
+                </div>
+                <p class="stun-help" id="udp-priority-help">按列表从上到下使用。清空列表可停用此协议的全局服务器。</p>
+                <ol class="stun-order" id="udp-active" aria-label="已启用的 UDP 服务器" aria-describedby="udp-priority-help"></ol>
+                <p class="stun-help" id="udp-active-empty">当前未启用任何服务器。</p>
+              </div>
+            </div>
+            <div class="stun-group">
+              <div class="stun-label"><label for="udp-servers">手动服务器</label><span class="stun-help" id="udp-count">0 个条目</span></div>
+              <textarea id="udp-servers" rows="5" spellcheck="false" placeholder="stun.example.com:3478" aria-describedby="udp-help udp-count"></textarea>
+              <p class="stun-help" id="udp-help">每行填写一个主机:端口。手动服务器可加入启用列表。</p>
+            </div>
+            <div class="stun-group">
+              <div class="stun-label"><label for="udp-feed-url">远程列表地址</label></div>
+              <div class="stun-input-row">
+                <input id="udp-feed-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false" aria-describedby="udp-feed-help" placeholder="留空使用默认来源">
+                <button id="udp-refresh" type="button">立即获取</button>
+              </div>
+              <p class="stun-help" id="udp-feed-help">填写 HTTPS 文本列表地址。「立即获取」会先保存此来源地址。</p>
+              <p class="stun-help" id="udp-feed-result">尚未获取远程列表</p>
+              <p class="stun-help mono" id="udp-feed-source" hidden></p>
+            </div>
+          </fieldset>
+        </form>
+        <noscript><p class="stun-feedback is-error">管理 STUN 服务器需要启用 JavaScript。</p></noscript>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

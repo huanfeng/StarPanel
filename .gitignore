@@ -1,0 +1,11 @@
+/.env
+/.secrets/
+/compose.override.yaml
+/data/
+/rules.json
+/rules.json.stun.json
+/rules.json.logs/
+/dist/
+/EasyPanel.exe
+/easypanel
+/.omx/

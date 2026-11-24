@@ -1,0 +1,247 @@
+# EasyPanel · 家庭网络面板
+
+EasyPanel 是独立运行的 Go 家庭网络面板，支持 STUN 穿透、TCP／UDP 转发、公网连通性验证，以及通过 Webhook 发布公网 IP 和端口。与 CC Remote 可通过令牌保护的 API 配合使用。STUN、协调服务和公网探针处理探测或信令，穿透规则接到的业务连接由宿主转发。
+
+## Windows 原生运行
+
+安装 Go 1.26 或更新版本，在 PowerShell 7 运行以下命令。设置一个至少 12 字符的独立密码，然后打开 [EasyPanel](http://127.0.0.1:8789/) 登录。
+
+```powershell
+go build -trimpath -o EasyPanel.exe .
+$env:EASYPANEL_ADMIN_USER = 'admin'
+$env:EASYPANEL_ADMIN_PASSWORD = Read-Host -MaskInput 'EasyPanel 管理密码'
+.\EasyPanel.exe web
+```
+
+长期部署时，可设置 `EASYPANEL_ADMIN_PASSWORD_FILE` 指向受系统权限保护的密码文件。账号和密码由服务启动环境提供，变更后重启服务。协调服务和验证探针沿用 `NAT_TRAVERSE_KEY` 等已有配置。
+
+## Linux Docker 部署
+
+在安装 Docker Engine 和 Docker Compose 的 Linux 宿主机执行以下命令。密码文件会挂载给容器的非 root 用户读取，宿主机上用权限为 `0700` 的父目录限制访问。
+
+```sh
+mkdir -p .secrets
+chmod 0700 .secrets
+openssl rand -base64 24 > .secrets/admin_password
+chmod 0444 .secrets/admin_password
+export EASYPANEL_ADMIN_USER=admin
+docker compose up -d --build
+```
+
+部署使用 `network_mode: host`，让容器直接使用 Linux 宿主机的网卡和动态端口。请在宿主机防火墙开放规则所用的 TCP 或 UDP 端口。管理界面默认监听 `127.0.0.1:8789`。数据保存在 `easypanel_data` 卷的 `/data` 下，备份时保留规则、STUN 设置和规则日志。镜像支持 Linux amd64 和 arm64。默认容器不具备自动修改宿主机防火墙所需权限。 [Docker 主机网络](https://docs.docker.com/engine/network/drivers/host/) · [Compose Secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
+
+远程首次管理可在自己的电脑上运行 `ssh -N -L 127.0.0.1:8789:127.0.0.1:8789 user@linux-host`，然后打开本机的 [EasyPanel](http://127.0.0.1:8789/)。用于持续访问时，在宿主机配置下文的 HTTPS 入口。
+
+在 Linux 使用 Docker bridge 会多一层容器网络转换，并且需要显式管理入站端口。Docker Desktop 的主机网络也无法绑定到宿主机的指定网卡地址。Windows 上需要完整的宿主网卡、监听和映射能力时，使用原生 `EasyPanel.exe`。 [Docker Desktop 主机网络限制](https://docs.docker.com/engine/network/drivers/host/#limitations)
+
+### HTTPS 管理入口
+
+管理监听使用具体 IP。对非回环地址直接监听时，须配置 `-tls-cert` 和 `-tls-key`。使用自有域名时，证书须覆盖该域名，并用 `-public-url` 指定浏览器实际访问的 HTTPS 地址，例如 `https://panel.example.net:8789`。
+
+若由同一台宿主机的反向代理提供 HTTPS，保留 EasyPanel 默认的回环监听，启动时设置 `-public-url https://panel.example.net`，反向代理转发到 `http://127.0.0.1:8789` 并保留原始 `Host`。管理入口适合放在局域网或 VPN 内，从公网使用的 CC Remote 业务端口可以单独验证。Docker 中可在本地 `compose.override.yaml` 覆盖命令，例如：
+
+```yaml
+services:
+  easypanel:
+    command: [web, -rules-file, /data/rules.json, -public-url, https://panel.example.net]
+```
+
+### 迁移已有规则
+
+停止旧进程并备份 `rules.json`、同目录的 `rules.json.stun.json` 和 `rules.json.logs/`。可以将它们复制到新的状态目录，或用 `-rules-file` 指向旧 `nat-traverse/rules.json`。迁移到容器时，确认证书文件已只读挂载，并将规则中的路径改为容器内路径。不同进程使用独立的规则文件，避免同时占用同一监听端口。
+
+## 与 CC Remote 配合
+
+EasyPanel 管理转发规则，CC Remote 后端可以用一枚独立令牌读取指定规则的公网入口。在 EasyPanel 设置 `EASYPANEL_API_RULE_ID`，以及 `EASYPANEL_API_TOKEN` 或 `EASYPANEL_API_TOKEN_FILE`。选用至少 32 字符的随机令牌，规则 ID 可从规则详情获取。配置只允许读取这一条规则，返回映射和状态，不返回目标服务地址、账号密码或 Webhook 配置。
+
+```http
+GET /api/v1/rules/{id}/endpoint HTTP/1.1
+Authorization: Bearer <token>
+```
+
+返回 `rule_id`、`protocol`、`enabled`、`state` 和 `public_verified`。完成检测后还会返回 `checked_at`。`endpoint` 是观察到的公网 `IP:端口`，规则停用或当前没有可公开路由的映射时省略该字段。`public_verified` 表示该映射已通过外部探针。展示公网访问入口时，应依据规则启用状态和验证结果判断可用性。跨主机请求通过可信 HTTPS 发送令牌。令牌存放在服务端，轮换时替换令牌并重启 EasyPanel，再更新客户端配置。
+
+对于 Compose，先创建 `.secrets/api_token`（可用 `openssl rand -hex 32` 生成，文件权限同管理员密码），再把以下配置合并到本地 `compose.override.yaml`，并在启动前设置 `EASYPANEL_API_RULE_ID`：
+
+```yaml
+services:
+  easypanel:
+    environment:
+      EASYPANEL_API_RULE_ID: ${EASYPANEL_API_RULE_ID:?Set EASYPANEL_API_RULE_ID}
+      EASYPANEL_API_TOKEN_FILE: /run/secrets/api_token
+    secrets:
+      - api_token
+secrets:
+  api_token:
+    file: ./.secrets/api_token
+```
+
+后续接入原生 DDNS 时，可以复用同一套公网验证和规则日志。当前版本通过 Webhook 调用已有的 DNS 或跳转服务。DNS 的 A/AAAA 记录保存地址，浏览器使用的动态端口仍由独立的 HTTPS 跳转或反向代理处理。
+
+## Web 规则管理
+
+登录后默认进入穿透规则页。最多可配置 64 条规则，每条可独立新增、编辑、启停、删除或立即检测。在列表中可直接切换规则的启用状态。规则保存到系统用户配置目录的 `easypanel/rules.json`，也可用 `-rules-file` 指定文件。
+
+| 配置 | 用法 |
+| --- | --- |
+| STUN 穿透 | 每条选择 IPv4 TCP 或 UDP。监听填宿主 IPv4 和端口，目标填应用的 `host:port`。可配置多台 STUN 服务器，留空继承对应协议的全局列表。 |
+| 本地转发 | 直接监听 TCP 或 UDP 并转发到目标。可独立使用，或配合路由器已有的端口映射。 |
+| 网卡与监听 | 选择网卡并填 `0.0.0.0:18080` 可跟随该网卡的 IPv4。保留一个具体 IPv4 时优先使用它。网卡缺失后规则会等待恢复。端口 `0` 由系统分配，实际端口显示在卡片上。 |
+| NAT-PMP 与防火墙 | 可填写支持 NAT-PMP 的局域网网关。工具申请和续租与监听同号的端口。Linux 可选自动设置精确到监听 IPv4、协议和端口的 iptables 放行，需要相应权限。Windows 通过系统防火墙配置入站。 |
+| 仅建立映射 | TCP 规则可禁用工具内置转发并用固定监听端口，由路由器或已有服务负责接收。 |
+| HTTPS | TCP 可配置证书链和私钥路径，在宿主终止 TLS。目标本身支持 TLS 时留空，按原样转发。浏览器信任取决于证书和访问域名，文件在启动或重新绑定时读取。 |
+
+状态每秒刷新，后台约每两秒检查网卡 IPv4，地址变化时重新监听。公网映射默认每 15 秒重查一次，实际更新时间还取决于探测耗时。规则详情显示 STUN 观察结果、保活、验证和投递状态。单台 STUN 服务器观察到的地址和端口只能说明映射存在。配置外部探针后，TCP 可测端口握手或实际 HTTPS 请求，UDP 会对规则监听端口做认证往返。暂停验证也会暂停依赖公网验证的 Webhook。
+
+在规则详情打开「运行日志」，可按事件类型或级别筛选，查看首次连接、定时与手动检测、映射获得或变化、公网验证、Webhook 每次尝试和重试。每条规则保留最近 300 条日志，编辑和重启后可继续查看，日志位于 `<规则文件>.logs/`。Webhook 日志记录 HTTP 状态、耗时和错误摘要，凭据及请求和响应正文不会写入日志。
+
+### 管理 STUN 服务器
+
+在 [STUN 服务器](http://127.0.0.1:8789/stun) 分别管理 TCP 和 UDP 列表。手动配置按文本保存，每行一个 `host:port`，可留空行。使用「自选服务器及优先级」时可从手动、远程和内置列表挑选服务器并上下调整优先级。规则会优先使用排在前面且探测成功的服务器。清空自选列表可暂停该协议的全局 STUN 探测。规则单独填写的服务器列表优先于全局设置。
+
+自动模式按全局手动列表、最近一次成功获取的远程列表前 8 项、程序内置列表回退。远程来源使用 HTTPS 文本，支持直接粘贴 GitHub 文件页链接。默认 TCP 来源使用 [Lucky 采用的 TCP 列表](https://github.com/pradt2/always-online-stun/blob/master/valid_hosts_tcp.txt)。点击「立即获取」更新对应列表，失败时保留上次可用缓存。继承全局列表的规则会保留现有监听端口并重新探测。设置保存在规则文件旁的 `rules.json.stun.json`。
+
+### 复用已通的 HTTP 配置
+
+1. 添加一条 TCP STUN 规则。把原先实测通过的监听地址、目标地址及自定义 TCP STUN／保活地址填进规则。若旧进程仍用 `-tcp-listen` 占着同一端口，先停止它，再用 `go run . web` 启动管理界面。
+2. 在手机上关闭 Wi-Fi，用移动数据打开 `http://公网IP:公网端口/`，确认返回目标页面。公网地址以规则卡片为准。
+3. 要发布 HTTPS 入口时，为目标或工具配置覆盖公开域名的可信证书。在宿主之外运行外部探针，填写规则的公网验证服务和公开域名，再用手机打开卡片中的 HTTPS 链接。
+4. 在规则编辑对话框打开「Webhook」。选用「通过公网验证」时，工具验证新 IP 和端口后再按配置投递和重试。
+
+本页参数参考 [Lucky STUN 内网穿透](https://lucky666.cn/docs/modules/stun/)。
+
+## 检测本机网络
+
+从[网络诊断](http://127.0.0.1:8789/diagnostics)分别检测 TCP 和 UDP。两种协议都可跟随默认列表，也可保存单独的诊断选点。用于诊断的选择与穿透规则及发布配置独立。用 `-stun` 或 `-tcp-stun` 可覆盖相应协议的默认诊断列表。默认走 IPv4，`-udp-network udp6` 启用诊断 IPv6 时需选用有 IPv6 地址的 STUN 服务器。UDP 默认每 30 秒探测，`-interval 0` 时可手动触发。TCP 按需触发。程序也提供本机只读的 `/api/status`。
+
+UDP 使用同一个本地套接字比较各服务器看到的映射。TCP 的 STUN Binding 也能返回观测到的出口 IP 和端口，每个服务器使用独立的 TCP 连接，所以结果同时显示各自的本地端口。公网 TCP 入站是否可达仍需宿主外的探针或真实客户端验证。不同节点报告的出口 IP 不一致时，可结合本机的分流、透明代理和多出口配置核对。TCP 诊断通过原始 TCP 连接执行。[RFC 8489](https://www.rfc-editor.org/rfc/rfc8489.html)
+
+IP 所属国家或地区由 DB-IP Country Lite 在本机查询，覆盖 IPv4、IPv6。诊断页为实际连接的 STUN 地址和观测到的出口地址分别显示地区。地区反映数据库中的网段归属，适合辅助排查分流，代理与实际地理位置仍需结合其它证据判断。 [IP Geolocation by DB-IP](https://db-ip.com/) · [数据版本与授权](internal/ipregion/DATA.md)
+
+| 界面结果 | 含义 |
+| --- | --- |
+| 已测目的地观察到相同映射 | 这几个 STUN 目的地观察到同一个 IP 和 UDP 端口。仍需测试入站过滤和实际对端可达性。 |
+| 映射随目的地变化 | 身份相同的本地套接字向不同目的地发送时，外部映射不同。使用协调服务器观察到的端口打洞可能失败。 |
+| 有效目的地不足 | 只有一个或零个有效观测。单个 STUN 返回可以报告其看到的映射。 |
+| 已验证双方 UDP 直连 | 两台工具在这一轮测试中完成了双向认证 UDP 探测。结果适用于本次两端的网络及映射。 |
+
+普通 STUN Binding 无法完整判断 NAT 过滤行为、是否有多层 NAT、或任意设备能否访问该 UDP 端口。测试结束后，NAT 映射可能失效或变化。
+
+## 使用公网协调服务器测试两端直连
+
+生成一份随机服务端密钥：
+
+```powershell
+$env:NAT_TRAVERSE_KEY = (go run . pair-code)
+go run . rendezvous -listen :3478 -public-stun
+```
+
+运行协调服务的机器需要有可访问的 UDP 3478 端口。两台测试机器私下配置同样的 `NAT_TRAVERSE_KEY`，分别启动：
+
+```powershell
+go run . web -rendezvous rendezvous.example.com:3478 -stun rendezvous.example.com:3478,stun.cloudflare.com:3478
+```
+
+在一端的 UI 生成新配对码，把它提供给另一端。两端各选 A 和 B，在 38 秒内启动。优先用两条不同的外网线路测试，例如家宽和手机热点。协调服务器可以看到两端的 IP、端口和配对时序，配对码本身只需两端知道。测试不会转发应用流量，也没有流量中继回退。
+
+`-public-stun` 可选。开启后还会提供限速的标准 STUN Binding 响应，可被普通 STUN 客户端使用。单独测试打洞只需要协调协议，可以省去该选项。
+
+## 通过 TCP 映射访问本地 Web 服务
+
+TCP 模式适用于上游 NAT 允许外部客户端使用该 TCP 映射的网络，例如支持这种映射的 NAT1。工具在同一个本地 IPv4 端口监听访问、发起 STUN/TCP 查询，并定期发送 HTTP HEAD 维持一条独立的出站连接。收到的业务流量由宿主上的工具直接转给目标 Web 服务。STUN 服务和外部探针只参与探测。[Lucky 网络要求](https://www.lucky666.cn/docs/modules/stun/) · [NATMap TCP 模式](https://github.com/heiher/natmap#how-to-use)
+
+TCP 共享端口目前支持 Windows 和 Linux。请使用宿主的具体局域网 IPv4 地址作为监听地址。工具在局域网主机上运行时，如果家用路由器也做 NAT，应将同一个 TCP 通道端口转发到该主机，宿主防火墙也要允许这一端口。规则管理也可选择 NAT-PMP 和 Linux 防火墙自动放行。以下为单条 TCP 映射的命令行用法。
+
+在独立公网机器先启动后文的 `verify`。探针应使用与保活服务器、TCP STUN 服务器不同的公网来源，才能验证其他外部客户端的入站能力。宿主设置同一个 `NAT_TRAVERSE_KEY` 后启动：
+
+```powershell
+go run . web -tcp-listen 192.168.1.10:18080 -tcp-target 127.0.0.1:8080 `
+  -tcp-tls-cert .\fullchain.pem -tcp-tls-key .\privkey.pem `
+  -verify-url https://probe.example.com:9443/verify -public-host home.devices.example.com
+```
+
+示例把外部 HTTPS 在工具上解密，再转发给本机 HTTP 8080。证书须覆盖 `-public-host`。如果目标服务已经提供对应的 HTTPS，省略两个 `-tcp-tls-*` 参数，工具会转发原始 TCP 流量。请把目标指向实际应用端口。
+
+管理界面会显示保活状态、STUN 看到的公网 TCP 地址，以及外部 HTTPS 验证结果。先在测试域名上确认 A 记录指向观察到的 IP。关闭手机 Wi-Fi，用移动数据在浏览器打开界面显示的 HTTPS 地址，确认页面是目标服务。完成实测后，给同一条启动命令加上 `-webhook https://updates.example.com/nat`。工具会在每轮检查时自动验证新映射，成功后才发布该 IP 和端口。浏览器使用的端口以 STUN 观察且探针验证的端口为准。
+
+默认 TCP STUN 地址来自 Metered、腾讯云和 Cloudflare，可用 `-tcp-stun` 替换列表。也可在外部主机上运行 `go run . stun-tcp -listen :3478`，再把公网域名和端口传给 `-tcp-stun`。保活地址由 `-tcp-keepalive` 配置，需要支持 HTTP 持久连接，默认使用 `https://example.com/`。TCP 映射默认每 15 秒重新观察，可用 `-tcp-interval` 调整。
+
+## Webhook 和动态 DNS
+
+在 STUN 规则编辑对话框的「Webhook」页配置 HTTPS 请求地址、方法、Bearer Token、自定义请求头和请求体。支持 GET、POST、PUT、PATCH、DELETE、HEAD 和 OPTIONS。请求地址、请求体和自定义请求头值可使用以下变量。
+
+| 变量 | 内容 |
+| --- | --- |
+| `#{ip}`、`#{port}`、`#{address}` | 公网 IP、端口和组合地址 |
+| `#{rule_id}`、`#{rule_name}` | 规则 ID 和名称 |
+| `#{protocol}`、`#{event}` | TCP 或 UDP 协议值和触发事件 |
+
+GET 和 HEAD 使用地址查询参数或请求头传值。选用 POST 时可直接使用以下请求体。
+
+```json
+{"type":"domain","key":"go.example.com","target":"https://home.example.com:#{port}"}
+```
+
+默认在公网验证成功后投递。若需要靠 Webhook 先写入 DDNS 或跳转，可选择「获得 STUN 公网映射」。成功状态默认接受 HTTP 2xx，也可填写 `200,204` 或 `2xx` 等状态表达式。配置成功关键字后，响应体前 1 MiB 还须包含该字符串，匹配区分大小写。单次超时可设为 1–60 秒，默认 8 秒。首次失败后可追加 0–5 次重试，可选固定间隔或指数退避，单次等待最长 300 秒。公网映射变化后按新地址触发投递。
+
+点击「测试发送」可用当前表单配置向接收端发出一次真实请求，并查看 HTTP 状态、耗时、关键字匹配和错误摘要。可使用当前映射或手动填写替换变量用的测试地址。测试不用先保存规则或通过公网探针，也不会自动重试。接收端可能实际更新记录，联调时可选测试记录或独立接收地址。
+
+「POST · 默认事件 JSON」选项和旧命令行参数 `-webhook` 延续 HTTPS POST 事件格式。可用 `NAT_TRAVERSE_WEBHOOK_TOKEN` 为此模式提供 Bearer Token。规则内置事件附带 `rule_id` 和 `rule_name`。Webhook 接收端负责写入 DNS 或更新跳转。
+
+| 事件 | 发送条件 | 接收端用途 |
+| --- | --- | --- |
+| `udp_mapping_observed` | 启用 `-publish-udp`，探测至少得到一个公网映射且所有有效结果一致 | 记录观察到的 UDP 地址。地址或端口变化时更新。 |
+| `udp_punch_verified` | 启用 `-publish-udp`，一次双端打洞成功并获得公网映射 | 记录一次针对特定对端的直连结果。 |
+| `udp_endpoint_verified` | UDP 规则的公网探针收到认证回复 | 更新 UDP 客户端使用的地址和端口。 |
+| `https_endpoint_verified` | 配置外部探针，实际 TCP/TLS 和 HTTP 检查成功 | 使用同一条消息的 `dns` 更新 DDNS，使用 `https_url` 更新浏览器跳转。 |
+
+事件均有 `event`、`transport`、`address`、`port` 和 `checked_at`。HTTPS 验证事件额外携带 `dns` 和 `https_url`。普通浏览器的 HTTPS 入口使用验证过的 TCP 规则。
+
+### 配置外部 HTTPS 探针
+
+探针验证公网 TCP 入口，包括本工具获得的 TCP 映射、路由器提供的 TCP 映射，以及宿主可入站的公网 IPv6。宿主的 HTTPS 服务须持有对应域名的有效证书，且根路径返回 2xx。
+
+在宿主 NAT 之外启动探针，配置探针域名的可信证书。探针要直接收到宿主连接，才能使用连接来源地址。探针域名可只配 A 或 AAAA，将测量限制在需要发布的 IP 版本。
+
+```powershell
+go run . verify -listen :9443 -domain devices.example.com -tls-cert fullchain.pem -tls-key privkey.pem
+```
+
+如果 TCP 入口由其他程序或路由器管理，宿主设置相同的 `NAT_TRAVERSE_KEY` 并指定端口：
+
+```powershell
+go run . web -verify-url https://probe.example.com:9443/verify -public-host home.devices.example.com -public-port 8443 -webhook https://updates.example.com/nat
+```
+
+规则管理中填写同一服务的 `https://probe.example.com:9443/verify`。探针和宿主使用相同的 `NAT_TRAVERSE_KEY`。公网连接到探针的来源 IP 必须与 STUN 观察到的 IPv4 一致。验证 HTTPS 时会按公开域名验证 TLS 证书，并检查 `GET /`。
+
+如果另一个程序负责 TCP 端口映射，可用 `-public-port-file .\public-port.txt` 代替 `-public-port`。工具每轮读取文件中的新端口，再由探针沿宿主的来源 IP 验证入口。
+
+一次验证成功的事件如下：
+
+```json
+{
+  "event": "https_endpoint_verified",
+  "transport": "tcp",
+  "address": "203.0.113.10",
+  "port": 8443,
+  "dns": {
+    "name": "home.devices.example.com",
+    "type": "A",
+    "value": "203.0.113.10"
+  },
+  "https_url": "https://home.devices.example.com:8443/",
+  "checked_at": "2026-11-22T01:30:00Z"
+}
+```
+
+A/AAAA 记录保存 IP，由另一个稳定 HTTPS 地址的临时跳转携带端口，例如 `https://go.example.com/home`。IP 或端口变更后，下一次验证成功会重新发送；发送失败会在下一轮重新验证并尝试。验证失败时工具停止发布该地址，接收端已有的 DNS 和跳转不会自动删除。完全处于 CGNAT、只有 UDP 能打洞的环境，目前可以验证工具之间的直连。若要让手机浏览器利用这条通道，后续需要让它作为 WebRTC/ICE 对端参与信令和连接。
+
+## 本地验证
+
+```powershell
+go test ./...
+go vet ./...
+```
+
+标准参考：[STUN](https://www.rfc-editor.org/rfc/rfc8489.html)、[NAT 行为探测](https://www.rfc-editor.org/rfc/rfc5780.html)、[UDP 打洞](https://www.rfc-editor.org/rfc/rfc5128.html)、[ICE](https://www.rfc-editor.org/rfc/rfc8445.html)。

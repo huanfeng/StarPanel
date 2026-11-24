@@ -1,0 +1,424 @@
+package udpmap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"easypanel/internal/stun"
+)
+
+const (
+	maxPacketSize = 65535
+	maxPeers      = 128
+	peerIdle      = 90 * time.Second
+)
+
+type Config struct {
+	Listen       string
+	Target       string
+	Servers      []string
+	Interval     time.Duration
+	VerifyKey    string
+	BindOnly     bool
+	ForwardOnly  bool
+	Activity     func(string)
+	ProbeStarted func(reason string)
+	ProbeAttempt func(server string, attempt int, err error)
+}
+
+type Report struct {
+	Local    string         `json:"local_endpoint"`
+	Mapped   netip.AddrPort `json:"mapped_endpoint,omitzero"`
+	Observer string         `json:"stun_server,omitempty"`
+	Error    string         `json:"error,omitempty"`
+	Checked  time.Time      `json:"checked_at"`
+	Reason   string         `json:"-"`
+}
+
+type binding struct {
+	remote  netip.AddrPort
+	reply   chan netip.AddrPort
+	expires time.Time
+}
+
+type peer struct {
+	upstream *net.UDPConn
+	lastSeen time.Time
+}
+
+type Mapper struct {
+	conn    *net.UDPConn
+	target  *net.UDPAddr
+	cancel  context.CancelFunc
+	done    <-chan struct{}
+	workers sync.WaitGroup
+	checks  chan struct{}
+	servers atomic.Pointer[[]string]
+
+	mu       sync.Mutex
+	bindings map[[12]byte]binding
+	peers    map[netip.AddrPort]*peer
+}
+
+func Start(parent context.Context, cfg Config, report func(context.Context, Report)) (*Mapper, error) {
+	addr, err := netip.ParseAddrPort(cfg.Listen)
+	if err != nil || !addr.Addr().Is4() || addr.Addr().IsUnspecified() {
+		return nil, errors.New("UDP mapping listener requires a specific local IPv4 address and port")
+	}
+	if cfg.Interval <= 0 {
+		return nil, errors.New("UDP mapping requires one to eight STUN servers and a positive interval")
+	}
+	for _, server := range cfg.Servers {
+		host, port, splitErr := net.SplitHostPort(server)
+		number, portErr := strconv.ParseUint(port, 10, 16)
+		if splitErr != nil || host == "" || portErr != nil || number == 0 {
+			return nil, fmt.Errorf("invalid UDP STUN server %q", server)
+		}
+	}
+	if cfg.VerifyKey != "" && len(cfg.VerifyKey) < 32 {
+		return nil, errors.New("UDP verification key must contain at least 32 bytes")
+	}
+	if cfg.BindOnly && cfg.ForwardOnly {
+		return nil, errors.New("UDP bind-only mode requires STUN observation")
+	}
+	var target *net.UDPAddr
+	if !cfg.BindOnly {
+		target, err = net.ResolveUDPAddr("udp", cfg.Target)
+		if err != nil || target.Port == 0 || target.IP == nil || target.IP.IsUnspecified() {
+			return nil, errors.New("UDP target must be a concrete host and nonzero port")
+		}
+	}
+	conn, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(addr))
+	if err != nil {
+		return nil, fmt.Errorf("UDP mapping listener: %w", err)
+	}
+	local := conn.LocalAddr().(*net.UDPAddr)
+	if target != nil && target.Port == local.Port && target.IP.Equal(local.IP) {
+		_ = conn.Close()
+		return nil, errors.New("UDP forward target is the mapping listener")
+	}
+	ctx, cancel := context.WithCancel(parent)
+	m := &Mapper{
+		conn: conn, target: target, cancel: cancel, done: ctx.Done(),
+		checks:   make(chan struct{}, 1),
+		bindings: make(map[[12]byte]binding), peers: make(map[netip.AddrPort]*peer),
+	}
+	servers := slices.Clone(cfg.Servers)
+	m.servers.Store(&servers)
+	m.workers.Go(func() { m.receive(ctx, cfg) })
+	m.workers.Go(func() { m.maintain(ctx, cfg, report) })
+	if target != nil {
+		m.workers.Go(func() { m.expirePeers(ctx) })
+	}
+	return m, nil
+}
+
+func (m *Mapper) Addr() net.Addr { return m.conn.LocalAddr() }
+
+func (m *Mapper) Done() <-chan struct{} { return m.done }
+
+func (m *Mapper) Check() {
+	select {
+	case m.checks <- struct{}{}:
+	default:
+	}
+}
+
+// SetServers triggers a new observation on the existing forwarding socket.
+// The caller supplies a validated list.
+func (m *Mapper) SetServers(servers []string) {
+	if !slices.Equal(servers, *m.servers.Load()) {
+		next := slices.Clone(servers)
+		m.servers.Store(&next)
+		m.Check()
+	}
+}
+
+func (m *Mapper) Close() {
+	m.cancel()
+	m.workers.Wait()
+}
+
+func (m *Mapper) receive(ctx context.Context, cfg Config) {
+	key := []byte(cfg.VerifyKey)
+	stop := context.AfterFunc(ctx, func() { _ = m.conn.Close() })
+	defer stop()
+	defer m.conn.Close()
+	defer m.cancel()
+	var buffer [maxPacketSize]byte
+	for ctx.Err() == nil {
+		n, from, err := m.conn.ReadFromUDPAddrPort(buffer[:])
+		if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) {
+			continue
+		}
+		if err != nil {
+			return
+		}
+		packet := buffer[:n]
+		from = netip.AddrPortFrom(from.Addr().Unmap(), from.Port())
+		if m.receiveBinding(from, packet) {
+			continue
+		}
+		if len(key) > 0 && validProbeRequest(key, packet, time.Now()) {
+			_, _ = m.conn.WriteToUDPAddrPort(probeResponse(key, packet), from)
+			continue
+		}
+		if m.target != nil {
+			m.forwardPacket(ctx, from, packet, cfg.Activity)
+		}
+	}
+}
+
+func (m *Mapper) receiveBinding(from netip.AddrPort, packet []byte) bool {
+	if len(packet) < 20 {
+		return false
+	}
+	transaction := [12]byte(packet[8:20])
+	m.mu.Lock()
+	query, found := m.bindings[transaction]
+	m.mu.Unlock()
+	if !found || query.remote != from {
+		return false
+	}
+	mapped, ok := stun.ReadBindingResponse(packet, transaction)
+	if !ok {
+		return false
+	}
+	select {
+	case query.reply <- mapped:
+	default:
+	}
+	return true
+}
+
+func (m *Mapper) maintain(ctx context.Context, cfg Config, report func(context.Context, Report)) {
+	ticker := time.NewTicker(cfg.Interval)
+	defer ticker.Stop()
+	reason := "initial"
+	for ctx.Err() == nil {
+		result := Report{Local: m.Addr().String(), Reason: reason}
+		if cfg.ProbeStarted != nil {
+			cfg.ProbeStarted(reason)
+		}
+		servers := m.servers.Load()
+		if !cfg.ForwardOnly {
+			mapped, observer, err := m.observe(ctx, servers, cfg.ProbeAttempt)
+			result.Mapped, result.Observer = mapped, observer
+			if err != nil {
+				result.Error = err.Error()
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		result.Checked = time.Now().UTC()
+		if report != nil && servers == m.servers.Load() {
+			report(ctx, result)
+		}
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
+			reason = "periodic"
+		case <-m.checks:
+			reason = "requested"
+		}
+	}
+}
+
+type observation struct {
+	mapped netip.AddrPort
+	err    error
+}
+
+func (m *Mapper) observe(parent context.Context, servers *[]string, attempt func(string, int, error)) (netip.AddrPort, string, error) {
+	if len(*servers) == 0 {
+		return netip.AddrPort{}, "", errors.New("未启用 UDP STUN 服务器")
+	}
+	// Keep recent transaction IDs briefly so delayed or duplicate STUN
+	// responses do not end up at the forwarding target.
+	m.mu.Lock()
+	now := time.Now()
+	for transaction, query := range m.bindings {
+		if !now.Before(query.expires) {
+			delete(m.bindings, transaction)
+		}
+	}
+	m.mu.Unlock()
+	var failures []error
+	for batch := range slices.Chunk(*servers, 8) {
+		if err := parent.Err(); err != nil {
+			return netip.AddrPort{}, "", err
+		}
+		if servers != m.servers.Load() {
+			return netip.AddrPort{}, "", context.Canceled
+		}
+		mapped, observer, err := m.observeBatch(parent, batch, attempt)
+		if err == nil {
+			return mapped, observer, nil
+		}
+		failures = append(failures, err)
+	}
+	return netip.AddrPort{}, "", fmt.Errorf("UDP STUN: %w", errors.Join(failures...))
+}
+
+func (m *Mapper) observeBatch(parent context.Context, servers []string, attempt func(string, int, error)) (netip.AddrPort, string, error) {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	results := make([]chan observation, len(servers))
+	var checks sync.WaitGroup
+	defer checks.Wait()
+	defer cancel()
+	for i, server := range servers {
+		results[i] = make(chan observation, 1)
+		checks.Go(func() {
+			mapped, err := m.observeServer(ctx, server, attempt)
+			results[i] <- observation{mapped: mapped, err: err}
+		})
+	}
+	var failures []error
+	// Read in priority order even when a lower-priority server responds first.
+	for i, completed := range results {
+		result := <-completed
+		if result.err == nil {
+			return result.mapped, servers[i], nil
+		}
+		if attempt != nil {
+			attempt(servers[i], 0, result.err)
+		}
+		failures = append(failures, fmt.Errorf("%s: %w", servers[i], result.err))
+	}
+	return netip.AddrPort{}, "", errors.Join(failures...)
+}
+
+func (m *Mapper) observeServer(ctx context.Context, server string, attempt func(string, int, error)) (netip.AddrPort, error) {
+	remote, err := stun.Resolve(ctx, "udp4", server)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	packet, transaction, err := stun.NewBindingRequest()
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	query := binding{remote: remote, reply: make(chan netip.AddrPort, 1), expires: time.Now().Add(5 * time.Second)}
+	m.mu.Lock()
+	m.bindings[transaction] = query
+	m.mu.Unlock()
+	for i, wait := range []time.Duration{350 * time.Millisecond, 750 * time.Millisecond, 1300 * time.Millisecond} {
+		if err := ctx.Err(); err != nil {
+			return netip.AddrPort{}, err
+		}
+		if attempt != nil {
+			attempt(server, i+1, nil)
+		}
+		if _, err = m.conn.WriteToUDPAddrPort(packet, remote); err != nil {
+			return netip.AddrPort{}, err
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case result := <-query.reply:
+			timer.Stop()
+			return result, nil
+		case <-ctx.Done():
+			timer.Stop()
+			return netip.AddrPort{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return netip.AddrPort{}, errors.New("binding response timed out")
+}
+
+func (m *Mapper) forwardPacket(ctx context.Context, from netip.AddrPort, packet []byte, activity func(string)) {
+	m.mu.Lock()
+	if ctx.Err() != nil {
+		m.mu.Unlock()
+		return
+	}
+	session := m.peers[from]
+	newSession := session == nil
+	if session == nil {
+		if len(m.peers) >= maxPeers {
+			m.mu.Unlock()
+			return
+		}
+		upstream, err := net.DialUDP("udp", nil, m.target)
+		if err != nil {
+			m.mu.Unlock()
+			if activity != nil {
+				activity("UDP target connection: " + err.Error())
+			}
+			return
+		}
+		session = &peer{upstream: upstream}
+		m.peers[from] = session
+		m.workers.Go(func() { m.relayBack(from, session) })
+	}
+	session.lastSeen = time.Now()
+	m.mu.Unlock()
+	if newSession && activity != nil {
+		activity("UDP session from " + from.String())
+	}
+	_ = session.upstream.SetWriteDeadline(time.Now().Add(time.Second))
+	if _, err := session.upstream.Write(packet); err != nil {
+		m.closePeer(from, session)
+		if activity != nil {
+			activity("UDP target forwarding: " + err.Error())
+		}
+	}
+}
+
+func (m *Mapper) relayBack(from netip.AddrPort, session *peer) {
+	defer m.closePeer(from, session)
+	var buffer [maxPacketSize]byte
+	for {
+		n, err := session.upstream.Read(buffer[:])
+		if err != nil {
+			return
+		}
+		if _, err = m.conn.WriteToUDPAddrPort(buffer[:n], from); err != nil {
+			return
+		}
+	}
+}
+
+func (m *Mapper) closePeer(from netip.AddrPort, session *peer) {
+	m.mu.Lock()
+	if m.peers[from] == session {
+		delete(m.peers, from)
+	}
+	m.mu.Unlock()
+	_ = session.upstream.Close()
+}
+
+func (m *Mapper) expirePeers(ctx context.Context) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			m.mu.Lock()
+			for remote, session := range m.peers {
+				_ = session.upstream.Close()
+				delete(m.peers, remote)
+			}
+			m.mu.Unlock()
+			return
+		case now := <-ticker.C:
+			m.mu.Lock()
+			for remote, session := range m.peers {
+				if now.Sub(session.lastSeen) >= peerIdle {
+					_ = session.upstream.Close()
+					delete(m.peers, remote)
+				}
+			}
+			m.mu.Unlock()
+		}
+	}
+}

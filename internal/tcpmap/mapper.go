@@ -1,0 +1,347 @@
+package tcpmap
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"easypanel/internal/stun"
+)
+
+const (
+	DefaultServers   = "stun.relay.metered.ca:80,turn.cloud-rtc.com:80,turn.cloudflare.com:80"
+	DefaultKeepalive = "https://example.com/"
+)
+
+type Config struct {
+	Listen       string
+	Target       string
+	Servers      []string
+	Keepalive    string
+	Interval     time.Duration
+	CertFile     string
+	KeyFile      string
+	BindOnly     bool
+	ForwardOnly  bool
+	Activity     func(string)
+	ProbeStarted func(reason string)
+	ProbeAttempt func(server string, attempt int, err error)
+}
+
+type Report struct {
+	Local     string         `json:"local_endpoint"`
+	Mapped    netip.AddrPort `json:"mapped_endpoint,omitzero"`
+	Observer  string         `json:"stun_server,omitempty"`
+	Keepalive bool           `json:"keepalive"`
+	Error     string         `json:"error,omitempty"`
+	Checked   time.Time      `json:"checked_at"`
+	Reason    string         `json:"-"`
+}
+
+type Mapper struct {
+	listener net.Listener
+	local    net.Addr
+	cancel   context.CancelFunc
+	done     <-chan struct{}
+	workers  sync.WaitGroup
+	check    chan struct{}
+	servers  atomic.Pointer[[]string]
+}
+
+func Start(parent context.Context, cfg Config, report func(context.Context, Report)) (*Mapper, error) {
+	var target *net.TCPAddr
+	if !cfg.BindOnly {
+		var err error
+		target, err = net.ResolveTCPAddr("tcp", cfg.Target)
+		if err != nil || target.Port == 0 || target.IP == nil || target.IP.IsUnspecified() {
+			return nil, errors.New("TCP target must be a concrete host and nonzero port")
+		}
+	}
+	keeperURL, err := url.Parse(cfg.Keepalive)
+	if !cfg.ForwardOnly && (err != nil || (keeperURL.Scheme != "https" && keeperURL.Scheme != "http") ||
+		keeperURL.Hostname() == "" || keeperURL.User != nil || keeperURL.Fragment != "") {
+		return nil, errors.New("TCP keepalive requires an HTTP or HTTPS URL")
+	}
+	if cfg.Interval <= 0 {
+		return nil, errors.New("TCP mapping requires a STUN server and positive keepalive interval")
+	}
+	for _, address := range cfg.Servers {
+		_, port, err := net.SplitHostPort(address)
+		value, portErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || portErr != nil || value == 0 {
+			return nil, fmt.Errorf("invalid TCP STUN server %q", address)
+		}
+	}
+	if (cfg.CertFile == "") != (cfg.KeyFile == "") {
+		return nil, errors.New("TCP TLS termination requires both a certificate and a private key")
+	}
+	var tlsConfig *tls.Config
+	if cfg.CertFile != "" {
+		certificate, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("load TCP TLS certificate: %w", err)
+		}
+		tlsConfig = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
+	}
+
+	var local net.Addr
+	var listener net.Listener
+	if cfg.BindOnly {
+		addr, err := netip.ParseAddrPort(cfg.Listen)
+		if err != nil || !addr.Addr().Is4() || addr.Addr().IsUnspecified() || addr.Port() == 0 {
+			return nil, errors.New("TCP bind-only mapping requires a concrete IPv4 and nonzero port")
+		}
+		local = net.TCPAddrFromAddrPort(addr)
+	} else {
+		if cfg.ForwardOnly {
+			listener, err = (&net.ListenConfig{}).Listen(parent, "tcp4", cfg.Listen)
+		} else {
+			listener, err = listenShared(parent, cfg.Listen)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("TCP mapping listener: %w", err)
+		}
+		local = listener.Addr()
+		if bound := local.(*net.TCPAddr); bound.Port == target.Port && bound.IP.Equal(target.IP) {
+			_ = listener.Close()
+			return nil, errors.New("TCP forward target is the mapping listener")
+		}
+	}
+	if listener != nil && tlsConfig != nil {
+		listener = tls.NewListener(listener, tlsConfig)
+	}
+	ctx, cancel := context.WithCancel(parent)
+	mapper := &Mapper{listener: listener, local: local, cancel: cancel, done: ctx.Done(), check: make(chan struct{}, 1)}
+	servers := slices.Clone(cfg.Servers)
+	mapper.servers.Store(&servers)
+	if listener != nil {
+		mapper.workers.Go(func() { mapper.forward(ctx, target.String(), cfg.Activity) })
+	}
+	mapper.workers.Go(func() { mapper.maintain(ctx, cfg, report) })
+	return mapper, nil
+}
+
+func (m *Mapper) Addr() net.Addr { return m.local }
+
+func (m *Mapper) Done() <-chan struct{} { return m.done }
+
+func (m *Mapper) Check() {
+	select {
+	case m.check <- struct{}{}:
+	default:
+	}
+}
+
+// SetServers triggers a new observation while keeping the listening port and
+// existing forwarded connections open. The caller supplies a validated list.
+func (m *Mapper) SetServers(servers []string) {
+	if !slices.Equal(servers, *m.servers.Load()) {
+		next := slices.Clone(servers)
+		m.servers.Store(&next)
+		m.Check()
+	}
+}
+
+func (m *Mapper) Close() {
+	m.cancel()
+	m.workers.Wait()
+}
+
+func (m *Mapper) maintain(ctx context.Context, cfg Config, report func(context.Context, Report)) {
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+			return dialShared(ctx, m.local, address)
+		},
+		TLSHandshakeTimeout: 4 * time.Second,
+		MaxConnsPerHost:     1,
+		IdleConnTimeout:     2 * cfg.Interval,
+	}
+	defer transport.CloseIdleConnections()
+	keeper := &http.Client{
+		Transport: transport, Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	ticker := time.NewTicker(cfg.Interval)
+	defer ticker.Stop()
+	reason := "initial"
+	for ctx.Err() == nil {
+		result := Report{Local: m.local.String(), Reason: reason}
+		if cfg.ProbeStarted != nil {
+			cfg.ProbeStarted(reason)
+		}
+		servers := m.servers.Load()
+		if !cfg.ForwardOnly && len(*servers) == 0 {
+			result.Error = "未启用 TCP STUN 服务器"
+		} else if !cfg.ForwardOnly {
+			keeperErr := refreshKeeper(ctx, keeper, cfg.Keepalive)
+			result.Keepalive = keeperErr == nil
+			mapped, observer, probeErr := m.observe(ctx, servers, cfg.ProbeAttempt)
+			result.Mapped, result.Observer = mapped, observer
+			if keeperErr != nil {
+				keeperErr = fmt.Errorf("TCP keepalive: %w", keeperErr)
+			}
+			if err := errors.Join(keeperErr, probeErr); err != nil {
+				result.Error = err.Error()
+			}
+		}
+		result.Checked = time.Now().UTC()
+		if ctx.Err() != nil {
+			return
+		}
+		if servers == m.servers.Load() {
+			report(ctx, result)
+		}
+		select {
+		case <-ctx.Done():
+		case <-ticker.C:
+			reason = "periodic"
+		case <-m.check:
+			reason = "requested"
+		}
+	}
+}
+
+func refreshKeeper(ctx context.Context, client *http.Client, endpoint string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodHead, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		var urlError *url.Error
+		if errors.As(err, &urlError) {
+			return urlError.Err
+		}
+		return err
+	}
+	defer response.Body.Close()
+	if response.Close {
+		return errors.New("HTTP server closed the keepalive connection")
+	}
+	return nil
+}
+
+func (m *Mapper) observe(ctx context.Context, servers *[]string, attempt func(string, int, error)) (netip.AddrPort, string, error) {
+	var failures []error
+	for _, server := range *servers {
+		if ctx.Err() != nil {
+			return netip.AddrPort{}, "", ctx.Err()
+		}
+		if servers != m.servers.Load() {
+			return netip.AddrPort{}, "", context.Canceled
+		}
+		if attempt != nil {
+			attempt(server, 1, nil)
+		}
+		mapped, err := m.observeAt(ctx, server)
+		if err == nil {
+			return mapped, server, nil
+		}
+		if attempt != nil {
+			attempt(server, 1, err)
+		}
+		failures = append(failures, fmt.Errorf("%s: %w", server, err))
+	}
+	return netip.AddrPort{}, "", fmt.Errorf("TCP STUN: %w", errors.Join(failures...))
+}
+
+func (m *Mapper) observeAt(parent context.Context, server string) (netip.AddrPort, error) {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	conn, err := dialShared(ctx, m.local, server)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	defer conn.Close()
+	// This one-shot probe must be able to reuse its TCP tuple next time.
+	// The separate HTTP connection keeps the mapping active.
+	_ = conn.(*net.TCPConn).SetLinger(0)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return netip.AddrPort{}, err
+	}
+	return stun.ExchangeTCP(conn)
+}
+
+func (m *Mapper) forward(ctx context.Context, target string, activity func(string)) {
+	stop := context.AfterFunc(ctx, func() { _ = m.listener.Close() })
+	defer stop()
+	var connections sync.WaitGroup
+	defer connections.Wait()
+	slots := make(chan struct{}, 128)
+	for {
+		client, err := m.listener.Accept()
+		if err != nil {
+			m.cancel()
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			connections.Go(func() {
+				defer func() { <-slots }()
+				forwardConnection(ctx, client, target, activity)
+			})
+		default:
+			_ = client.Close()
+		}
+	}
+}
+
+func forwardConnection(ctx context.Context, client net.Conn, target string, activity func(string)) {
+	defer client.Close()
+	if secured, ok := client.(*tls.Conn); ok {
+		handshakeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := secured.HandshakeContext(handshakeCtx)
+		cancel()
+		if err != nil {
+			if activity != nil {
+				activity("TCP TLS 握手失败")
+			}
+			return
+		}
+	}
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	upstream, err := dialer.DialContext(ctx, "tcp", target)
+	if err != nil {
+		if activity != nil {
+			activity("TCP 转发目标连接失败")
+		}
+		return
+	}
+	if activity != nil {
+		activity("TCP 转发目标连接成功")
+	}
+	defer upstream.Close()
+	stop := context.AfterFunc(ctx, func() {
+		_ = client.Close()
+		_ = upstream.Close()
+	})
+	defer stop()
+
+	halfClose := func(dst, source net.Conn) {
+		if _, err := io.Copy(dst, source); err == nil {
+			if err := dst.(interface{ CloseWrite() error }).CloseWrite(); err == nil {
+				return
+			}
+		}
+		_ = dst.Close()
+		_ = source.Close()
+	}
+	var upload sync.WaitGroup
+	upload.Go(func() { halfClose(upstream, client) })
+	halfClose(client, upstream)
+	upload.Wait()
+}

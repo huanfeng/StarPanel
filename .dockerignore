@@ -1,0 +1,9 @@
+*
+!go.mod
+!*.go
+!*.html
+!*.js
+!*.css
+!*.ico
+!internal/
+!internal/**

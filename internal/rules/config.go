@@ -1,0 +1,307 @@
+package rules
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"easypanel/internal/publish"
+)
+
+const (
+	maxRules       = 64
+	maxConfigBytes = 4 << 20
+)
+
+type Rule struct {
+	ID                     string             `json:"id"`
+	Name                   string             `json:"name"`
+	Enabled                bool               `json:"enabled"`
+	Mode                   string             `json:"mode"`
+	Protocol               string             `json:"protocol"`
+	Listen                 string             `json:"listen"`
+	Interface              string             `json:"interface"`
+	Target                 string             `json:"target"`
+	BindOnly               bool               `json:"bind_only"`
+	STUNServers            []string           `json:"stun_servers"`
+	KeepaliveURL           string             `json:"keepalive_url"`
+	Interval               int                `json:"interval_seconds"`
+	NATPMPGateway          string             `json:"natpmp_gateway"`
+	FirewallAuto           bool               `json:"firewall_auto"`
+	TLSCert                string             `json:"tls_cert"`
+	TLSKey                 string             `json:"tls_key"`
+	VerifyURL              string             `json:"verify_url"`
+	VerifyDisabled         bool               `json:"verify_disabled"`
+	PublicHost             string             `json:"public_host"`
+	WebhookURL             string             `json:"webhook_url"`
+	WebhookMethod          string             `json:"webhook_method,omitempty"`
+	WebhookTrigger         string             `json:"webhook_trigger,omitempty"`
+	WebhookBody            string             `json:"webhook_body,omitempty"`
+	WebhookBearerToken     *string            `json:"webhook_bearer_token,omitempty"`
+	WebhookHeaders         *map[string]string `json:"webhook_headers,omitempty"`
+	WebhookRetries         int                `json:"webhook_retries,omitempty"`
+	WebhookRetrySeconds    int                `json:"webhook_retry_interval_seconds,omitempty"`
+	WebhookTimeout         int                `json:"webhook_timeout_seconds,omitempty"`
+	WebhookRetryStrategy   string             `json:"webhook_retry_strategy,omitempty"`
+	WebhookSuccessStatuses string             `json:"webhook_success_statuses,omitempty"`
+	WebhookSuccess         string             `json:"webhook_success_contains,omitempty"`
+}
+
+func (r *Rule) normalize() error {
+	r.Name = strings.TrimSpace(r.Name)
+	r.Listen = strings.TrimSpace(r.Listen)
+	r.Interface = strings.TrimSpace(r.Interface)
+	r.Target = strings.TrimSpace(r.Target)
+	r.KeepaliveURL = strings.TrimSpace(r.KeepaliveURL)
+	r.NATPMPGateway = strings.TrimSpace(r.NATPMPGateway)
+	r.VerifyURL = strings.TrimSpace(r.VerifyURL)
+	r.PublicHost = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r.PublicHost), "."))
+	if r.Mode == "" {
+		r.Mode = "stun"
+	}
+	if r.Interval == 0 {
+		r.Interval = 15
+	}
+	if r.Name == "" || len(r.Name) > 128 {
+		return errors.New("规则名称不能为空或超过 128 字节")
+	}
+	if r.Protocol != "tcp" && r.Protocol != "udp" {
+		return errors.New("协议必须为 TCP 或 UDP")
+	}
+	if r.Mode != "stun" && r.Mode != "forward" {
+		return errors.New("规则类型必须为 STUN 或端口转发")
+	}
+	listen, err := netip.ParseAddrPort(r.Listen)
+	if err != nil || !listen.Addr().Is4() || (listen.Addr().IsUnspecified() && r.Interface == "") {
+		return errors.New("监听地址必须是 IPv4:端口，使用 0.0.0.0 时须选择网卡")
+	}
+	if r.BindOnly {
+		if r.Mode != "stun" || r.Protocol != "tcp" || listen.Port() == 0 {
+			return errors.New("仅映射模式需要固定端口的 TCP STUN 规则")
+		}
+	} else if !validHostPort(r.Target) {
+		return errors.New("转发目标必须是主机:端口，且端口大于 0")
+	}
+	if r.Interval < 5 || r.Interval > 300 {
+		return errors.New("检测间隔需为 5 到 300 秒")
+	}
+	for i, s := range r.STUNServers {
+		r.STUNServers[i] = strings.TrimSpace(s)
+		if !validHostPort(r.STUNServers[i]) {
+			return fmt.Errorf("无效的 STUN 服务器 %q", s)
+		}
+	}
+	if r.KeepaliveURL != "" {
+		endpoint, err := url.Parse(r.KeepaliveURL)
+		if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") ||
+			endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" {
+			return errors.New("保活地址必须是有效的 HTTP 或 HTTPS URL")
+		}
+	}
+	if r.NATPMPGateway != "" {
+		gateway, err := netip.ParseAddr(r.NATPMPGateway)
+		if err != nil || !gateway.Is4() || (!gateway.IsPrivate() && !gateway.IsLinkLocalUnicast()) {
+			return errors.New("NAT-PMP 网关必须是局域网 IPv4")
+		}
+	}
+	if (r.TLSCert == "") != (r.TLSKey == "") || (r.TLSCert != "" && (r.Protocol != "tcp" || r.BindOnly)) {
+		return errors.New("TLS 证书和私钥须同时配置，且只适用于 TCP 转发")
+	}
+	if r.VerifyURL != "" {
+		if !publish.HTTPSURL(r.VerifyURL) || r.Mode != "stun" {
+			return errors.New("公网探针必须是 STUN 规则的 HTTPS URL")
+		}
+	}
+	if r.PublicHost != "" && (r.Protocol != "tcp" || r.VerifyURL == "" || !publish.ValidHostname(r.PublicHost)) {
+		return errors.New("HTTPS 验证需要 TCP 规则、外部探针及有效的域名")
+	}
+	return r.normalizeWebhook()
+}
+
+func (r *Rule) normalizeWebhook() error {
+	r.WebhookURL = publish.NormalizeWebhookURL(r.WebhookURL)
+	r.WebhookMethod = strings.ToUpper(strings.TrimSpace(r.WebhookMethod))
+	r.WebhookTrigger = strings.ToLower(strings.TrimSpace(r.WebhookTrigger))
+	if r.WebhookBearerToken != nil && *r.WebhookBearerToken == "" {
+		r.WebhookBearerToken = nil
+	}
+	if r.WebhookHeaders != nil && len(*r.WebhookHeaders) == 0 {
+		r.WebhookHeaders = nil
+	}
+	customSettings := r.WebhookMethod != "" || r.WebhookTrigger != "" || r.WebhookBody != "" ||
+		r.WebhookBearerToken != nil || r.WebhookHeaders != nil || r.WebhookRetries != 0 ||
+		r.WebhookRetrySeconds != 0 || r.WebhookSuccess != "" || r.WebhookTimeout != 0 ||
+		r.WebhookRetryStrategy != "" || r.WebhookSuccessStatuses != ""
+	if r.WebhookURL == "" {
+		if customSettings {
+			return errors.New("Webhook 配置需要填写 URL")
+		}
+		return nil
+	}
+	if r.Mode != "stun" {
+		return errors.New("Webhook 仅适用于 STUN 规则")
+	}
+	if !customSettings {
+		if !publish.HTTPSURL(r.WebhookURL) || r.VerifyURL == "" {
+			return errors.New("Webhook 必须使用 HTTPS，并且需要配置公网探针")
+		}
+		if r.Protocol == "tcp" && r.PublicHost == "" {
+			return errors.New("TCP Webhook 需要填写公开 HTTPS 域名")
+		}
+		return nil
+	}
+	if r.WebhookTrigger == "" {
+		r.WebhookTrigger = "verified"
+	}
+	switch r.WebhookTrigger {
+	case "verified":
+		if r.VerifyURL == "" {
+			return errors.New("通过公网验证后发送 Webhook 需要配置公网探针")
+		}
+		if r.Protocol == "tcp" && r.PublicHost == "" {
+			return errors.New("通过公网验证后发送 TCP Webhook 需要填写公开 HTTPS 域名")
+		}
+	case "mapped":
+	default:
+		return errors.New("Webhook 触发条件必须为公网验证通过或获得 STUN 映射")
+	}
+	webhook := r.customWebhook()
+	if err := webhook.Normalize(); err != nil {
+		return err
+	}
+	r.WebhookMethod = webhook.Method
+	r.WebhookBody = webhook.Body
+	r.WebhookRetrySeconds = webhook.RetryIntervalSeconds
+	r.WebhookTimeout = webhook.TimeoutSeconds
+	r.WebhookRetryStrategy = webhook.RetryStrategy
+	r.WebhookSuccessStatuses = webhook.SuccessStatuses
+	if webhook.BearerToken != "" {
+		r.WebhookBearerToken = &webhook.BearerToken
+	}
+	if len(webhook.Headers) != 0 {
+		r.WebhookHeaders = &webhook.Headers
+	}
+	return nil
+}
+
+func (r Rule) customWebhook() publish.Webhook {
+	webhook := publish.Webhook{
+		URL: r.WebhookURL, Method: r.WebhookMethod, Body: r.WebhookBody,
+		Retries: r.WebhookRetries, RetryIntervalSeconds: r.WebhookRetrySeconds, SuccessContains: r.WebhookSuccess,
+		TimeoutSeconds: r.WebhookTimeout, RetryStrategy: r.WebhookRetryStrategy, SuccessStatuses: r.WebhookSuccessStatuses,
+	}
+	if r.WebhookBearerToken != nil {
+		webhook.BearerToken = *r.WebhookBearerToken
+	}
+	if r.WebhookHeaders != nil {
+		webhook.Headers = *r.WebhookHeaders
+	}
+	return webhook
+}
+
+func (r *Rule) preserveWebhookSecrets(old Rule) {
+	if strings.TrimSpace(r.WebhookMethod) == "" || publish.NormalizeWebhookURL(r.WebhookURL) != old.WebhookURL {
+		return
+	}
+	if r.WebhookBearerToken == nil {
+		r.WebhookBearerToken = old.WebhookBearerToken
+	}
+	if r.WebhookHeaders == nil {
+		r.WebhookHeaders = old.WebhookHeaders
+	}
+}
+
+func validHostPort(address string) bool {
+	host, port, err := net.SplitHostPort(address)
+	value, portErr := strconv.ParseUint(port, 10, 16)
+	return err == nil && host != "" && portErr == nil && value != 0
+}
+
+type persistedRules struct {
+	Version int    `json:"version"`
+	Rules   []Rule `json:"rules"`
+}
+
+func readRules(path string) ([]Rule, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var saved persistedRules
+	file, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if file.Size() > maxConfigBytes {
+		return nil, errors.New("规则配置文件过大")
+	}
+	decoder := json.NewDecoder(io.LimitReader(f, maxConfigBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&saved); err != nil {
+		return nil, err
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return nil, errors.New("配置文件包含额外数据")
+	}
+	if saved.Version != 1 || len(saved.Rules) > maxRules {
+		return nil, errors.New("配置版本或规则数量无效")
+	}
+	ids := make(map[string]bool)
+	for i := range saved.Rules {
+		rule := &saved.Rules[i]
+		if _, err := hex.DecodeString(rule.ID); err != nil || len(rule.ID) != 24 ||
+			rule.ID != strings.ToLower(rule.ID) || ids[rule.ID] {
+			return nil, errors.New("配置包含无效或重复的规则 ID")
+		}
+		ids[rule.ID] = true
+		if err := rule.normalize(); err != nil {
+			return nil, fmt.Errorf("规则 %q: %w", rule.Name, err)
+		}
+	}
+	return saved.Rules, nil
+}
+
+func writeRules(path string, all []Rule) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".rules-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	encoder := json.NewEncoder(tmp)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(persistedRules{Version: 1, Rules: all}); err != nil {
+		return err
+	}
+	info, err := tmp.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() > maxConfigBytes {
+		return errors.New("规则配置文件过大")
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}

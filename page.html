@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>网络诊断 · EasyPanel</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="stylesheet" href="/console.css">
+  <script src="/status.js" defer></script>
+  <style>
+    .diag-heading, .diag-panel-heading, .diag-summary-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+    .diag-heading { margin-bottom: 1.25rem; }
+    .diag-heading h1 { margin: 0; font-size: clamp(1.65rem, 3vw, 2rem); line-height: 1.2; }
+    .diag-heading p, .diag-panel-heading p { margin: .35rem 0 0; color: var(--muted); }
+    .diag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+    .diag-panel { padding: 1.15rem; }
+    .diag-wide { grid-column: 1 / -1; }
+    .diag-panel-heading { align-items: center; margin-bottom: 1rem; }
+    .diag-panel-heading h2 { margin: 0; font-size: 1.04rem; }
+    .diag-grid p { margin: .45rem 0; }
+    .diag-panel code, .diag-panel time { overflow-wrap: anywhere; }
+    .diag-panel code { font: .85rem/1.45 var(--mono); color: #31466b; }
+    .diag-state { background: #f4f7fd; color: #53647e; border: 1px solid #e5ebf6; padding: 1rem; border-radius: .6rem; }
+    .diag-state p { margin: 0; }
+    .diag-summary { background: #f3f7ff; border: 1px solid #e3ebfc; padding: 1rem; border-radius: .6rem; }
+    .diag-summary-title { align-items: baseline; flex-wrap: wrap; gap: .35rem 1rem; }
+    .diag-summary-title span, .diag-context, .diag-help { color: var(--muted); font-size: .85rem; }
+    .diag-summary .diag-context, .diag-panel .diag-context { margin-top: .6rem; }
+    .diag-addresses { margin: .6rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem .55rem; list-style: none; }
+    .diag-addresses code { display: inline-block; padding: .15rem .38rem; border-radius: .28rem; background: #e5edfd; }
+    .diag-panel a:not(.diag-button) { color: #254ccb; text-decoration: underline; text-underline-offset: .15em; }
+    .diag-button { display: inline-flex; align-items: center; justify-content: center; padding: .5rem .8rem; border: 1px solid #dce4f2; border-radius: .5rem; background: #fff; color: #2c426b; font: inherit; font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; }
+    .diag-button:hover { background: #edf3ff; border-color: #cddaf2; }
+    .diag-primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+    .diag-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .diag-button:disabled { cursor: default; background: #e4e9f4; border-color: #e4e9f4; color: #596a87; }
+    .diag-notice, .diag-error { padding: .65rem .75rem; border-radius: .5rem; background: #fff7e8; color: #74420e; }
+    .diag-notice { margin: 0 0 1rem; }
+    .diag-notice:empty { display: none; }
+    .diag-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.75rem), 1fr)); gap: .55rem; margin: .75rem 0 0; }
+    .diag-facts div { min-width: 0; background: #f5f7fa; border-radius: .45rem; padding: .55rem .65rem; }
+    .diag-facts dt { color: #52627a; font-size: .8rem; }
+    .diag-facts dd { margin: .12rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
+    .diag-table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: .8rem; }
+    .diag-table th, .diag-table td { border-bottom: 1px solid #e7ecf4; text-align: left; padding: .55rem .5rem; vertical-align: top; overflow-wrap: anywhere; }
+    .diag-table th { color: #52627a; font-size: .8rem; background: #f5f7fa; }
+    .diag-table th:first-child { width: 36%; }
+    .diag-table small { display: block; margin-top: .2rem; color: var(--muted); }
+    .diag-region { display: inline-block; margin-inline-start: .45rem; color: var(--muted); font-size: .78rem; font-weight: 600; }
+    .diag-picker { border: 1px solid var(--line); border-radius: .5rem; margin-bottom: .85rem; padding: .55rem .7rem; }
+    .diag-picker summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+    .diag-picker fieldset { margin: .6rem 0; border: 0; padding: 0; min-width: 0; }
+    .diag-picker legend { margin-bottom: .3rem; color: var(--muted); font-size: .82rem; }
+    .diag-picker input { accent-color: var(--accent); }
+    .diag-picker .diag-source { display: flex; flex-wrap: wrap; gap: .35rem .85rem; }
+    .diag-pick-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .15rem .55rem; max-height: 14rem; overflow: auto; padding-block: .15rem; }
+    .diag-pick-list label { display: flex; align-items: baseline; gap: .35rem; min-width: 0; }
+    .diag-pick-list input { flex: none; }
+    .diag-form { display: flex; align-items: end; flex-wrap: wrap; gap: .55rem; margin-top: .75rem; }
+    .diag-form label { display: grid; gap: .3rem; min-width: 0; font-size: .8rem; font-weight: 600; color: #354962; }
+    .diag-form .diag-code-input { flex: 1 1 8rem; }
+    .diag-form input, .diag-form select { min-width: 0; width: 100%; border: 1px solid #dce4f2; background: #fff; color: #1a2842; border-radius: .5rem; padding: .45rem .5rem; font: inherit; box-sizing: border-box; }
+    .diag-result:has(> *) { margin-top: .8rem; }
+    @media (max-width: 730px) { .diag-grid { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 430px) {
+      .diag-heading, .diag-panel-heading { align-items: flex-start; flex-wrap: wrap; gap: .6rem; }
+      .diag-panel { padding: .85rem; }
+      .diag-table th, .diag-table td { padding: .4rem .3rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="console-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-copy"><strong>EasyPanel</strong><small>家庭网络面板</small></span>
+      </a>
+      <p class="sidebar-label">管理</p>
+      <nav class="side-nav" aria-label="控制台导航">
+        <a class="nav-link" href="/"><span class="nav-icon rules" aria-hidden="true"></span>穿透规则</a>
+        <a class="nav-link" href="/stun"><span class="nav-icon servers" aria-hidden="true"></span>STUN 服务器</a>
+        <a class="nav-link is-current" href="/diagnostics" aria-current="page"><span class="nav-icon diagnostic" aria-hidden="true"></span>网络诊断</a>
+      </nav>
+      <a class="sidebar-foot" href="/logout">退出登录</a>
+    </aside>
+
+    <div class="console-main">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>网络诊断</strong></div>
+        <span class="live-pill" id="diagnostic-connection" data-state="live">本机服务</span>
+      </header>
+      <main class="content diagnostics">
+        <header class="diag-heading">
+          <div>
+            <h1>网络诊断</h1>
+            <p>检查公网映射、双方连通性和 HTTPS 验证结果。</p>
+          </div>
+          <a class="diag-button" href="/diagnostics">刷新结果</a>
+        </header>
+        <p class="diag-notice" id="job-status" role="status" data-busy="{{.Busy}}" {{if .TCPEnabled}}data-watch{{end}}>{{if .Busy}}测试进行中 · {{.Busy}}{{end}}</p>
+        {{if .Conflict}}<p class="diag-notice" role="status">提交时已有另一项任务运行，本次未启动。当前任务结束后可以重试。</p>{{end}}
+
+        <div class="diag-grid">
+          <section class="panel diag-panel diag-wide" aria-labelledby="stun-heading">
+            <header class="diag-panel-heading">
+              <div><h2 id="stun-heading">UDP 网络检测</h2><p>使用同一 UDP 套接字对比各服务器返回的映射。</p></div>
+              <form method="post" action="/action">
+                <input type="hidden" name="csrf" value="{{.CSRF}}">
+                <button class="diag-button diag-primary" name="action" value="probe" data-job {{if .Busy}}disabled{{end}}>检测 UDP</button>
+              </form>
+            </header>
+            {{if .UDPPicks.Protocol}}{{template "diagnostic-picker" .UDPPicks}}{{end}}
+            <div id="stun-result" data-live>
+              {{with .Probe}}
+                {{$summary := stunSummary .}}
+                <div class="diag-summary">
+                  <div class="diag-summary-title">
+                    <strong>{{if $summary.Responded}}已获得外部 UDP 映射{{else}}未获得外部 UDP 映射{{end}}</strong>
+                    <span>{{$summary.Responded}} / {{len .Samples}} 台服务器返回有效结果</span>
+                  </div>
+                  {{if $summary.Endpoints}}
+                  <ul class="diag-addresses" aria-label="外部 IP 和 UDP 端口">
+                    {{range $summary.Endpoints}}<li><code>{{.}}</code>{{template "ip-region" (region .)}}</li>{{end}}
+                  </ul>
+                  {{end}}
+                  <p class="diag-context">{{$summary.Verdict}} {{if $summary.Responded}}<a href="#direct-test">查看双端测试</a>{{end}}</p>
+                  {{if gt (observedIPs .) 1}}<p class="diag-context">各服务器观察到的出口 IP 不一致。可按节点核对线路或代理设置。</p>{{end}}
+                </div>
+                {{template "diagnostic-samples" .}}
+                <dl class="diag-facts">
+                  <div><dt>本地 UDP 套接字</dt><dd><code>{{.Local}}</code></dd></div>
+                  {{if not $.ProbeAt.IsZero}}<div><dt>检测时间</dt><dd><time>{{time $.ProbeAt}}</time></dd></div>{{end}}
+                </dl>
+              {{else}}
+                <div class="diag-state"><p>{{if .Busy}}等待服务器返回检测结果。{{else}}尚无 UDP 检测结果。{{end}}</p></div>
+              {{end}}
+            </div>
+          </section>
+
+          <section class="panel diag-panel diag-wide" aria-labelledby="tcp-stun-heading">
+            <header class="diag-panel-heading">
+              <div><h2 id="tcp-stun-heading">TCP 网络检测</h2><p>与各服务器建立独立 TCP 连接，查看它们各自观察到的出口 IP 和端口。</p></div>
+              <form method="post" action="/action">
+                <input type="hidden" name="csrf" value="{{.CSRF}}">
+                <button class="diag-button diag-primary" name="action" value="probe-tcp" data-job {{if .Busy}}disabled{{end}}>检测 TCP</button>
+              </form>
+            </header>
+            {{if .TCPPicks.Protocol}}{{template "diagnostic-picker" .TCPPicks}}{{end}}
+            <p class="diag-help">各连接的本地端口可能不同。公网入站是否可用仍需外部探针验证。</p>
+            <div id="tcp-stun-result" data-live>
+              {{with .TCPProbe}}
+                {{$summary := stunSummary .}}
+                <div class="diag-summary">
+                  <div class="diag-summary-title">
+                    <strong>{{if $summary.Responded}}已获得外部 TCP 地址{{else}}未获得外部 TCP 地址{{end}}</strong>
+                    <span>{{$summary.Responded}} / {{len .Samples}} 台服务器返回有效结果</span>
+                  </div>
+                  {{if not .Samples}}<p class="diag-context">当前没有启用 TCP 诊断服务器。</p>{{end}}
+                  {{if gt (observedIPs .) 1}}<p class="diag-context">各服务器观察到的出口 IP 不一致。可按节点核对线路或代理设置。</p>{{end}}
+                </div>
+                {{template "diagnostic-samples" .}}
+                {{if not $.TCPProbeAt.IsZero}}<p class="diag-context">检测时间 <time>{{time $.TCPProbeAt}}</time></p>{{end}}
+              {{else}}
+                <div class="diag-state"><p>尚无 TCP 检测结果。</p></div>
+              {{end}}
+            </div>
+          </section>
+
+          {{if .TCPEnabled}}
+          <section class="panel diag-panel diag-wide" aria-labelledby="tcp-heading">
+            <header class="diag-panel-heading"><div><h2 id="tcp-heading">TCP 映射和转发</h2><p>通过启动参数运行的 TCP 映射。</p></div></header>
+            <div id="tcp-result" data-live>
+              {{with .TCP}}
+                <dl class="diag-facts">
+                  <div><dt>本地监听</dt><dd><code>{{.Local}}</code></dd></div>
+                  <div><dt>TCP 保活</dt><dd>{{if .Keepalive}}正常{{else}}未建立{{end}}</dd></div>
+                  {{if .Mapped.IsValid}}<div><dt>STUN 外部 TCP 地址</dt><dd><code>{{.Mapped}}</code>{{template "ip-region" (region .Mapped.String)}}</dd></div>{{end}}
+                  {{if .Observer}}<div><dt>探测服务器</dt><dd><code>{{.Observer}}</code></dd></div>{{end}}
+                  <div><dt>检测时间</dt><dd><time>{{time .Checked}}</time></dd></div>
+                </dl>
+                {{if .Error}}<p class="diag-error">本轮探测失败。{{.Error}}</p>{{end}}
+              {{else}}
+                <div class="diag-state"><p>正在建立保活并探测 TCP 映射。</p></div>
+              {{end}}
+            </div>
+          </section>
+          {{end}}
+
+          <section class="panel diag-panel" id="direct-test" aria-labelledby="punch-heading">
+            <header class="diag-panel-heading"><div><h2 id="punch-heading">双方 UDP 直连</h2><p>验证两台设备能否直接交换数据。</p></div></header>
+            {{if .Rendezvous}}
+              <p class="diag-help">在两台工具上使用同一个新配对码，分别选择 A 和 B，并在 38 秒内启动测试。</p>
+              <form class="diag-form" method="post" action="/action">
+                <input type="hidden" name="csrf" value="{{.CSRF}}">
+                <button class="diag-button" name="action" value="code">生成配对码</button>
+              </form>
+              {{if .Code}}<p class="diag-context">配对码 <code>{{.Code}}</code></p>{{end}}
+              <form class="diag-form" method="post" action="/action">
+                <input type="hidden" name="csrf" value="{{.CSRF}}">
+                <label>角色<select name="role"><option>A</option><option>B</option></select></label>
+                <label class="diag-code-input">配对码<input name="code" value="{{.Code}}" autocomplete="off" spellcheck="false" required maxlength="48"></label>
+                <button class="diag-button diag-primary" name="action" value="punch" data-job {{if .Busy}}disabled{{end}}>开始打洞</button>
+              </form>
+              <div class="diag-result" id="punch-result" data-live>
+                {{with .Punch}}
+                  <p><strong>{{if .Verified}}已验证双方 UDP 直连{{else}}本次未验证直连{{end}}</strong> · <time>{{time .Finished}}</time></p>
+                  {{if or .Public .Peer}}
+                    <dl class="diag-facts">
+                      {{if .Public}}<div><dt>协调服务器观察到的本端</dt><dd><code>{{.Public}}</code>{{template "ip-region" (region .Public)}}</dd></div>{{end}}
+                      {{if .Peer}}<div><dt>对端</dt><dd><code>{{.Peer}}</code>{{template "ip-region" (region .Peer)}}</dd></div>{{end}}
+                    </dl>
+                  {{end}}
+                {{end}}
+                {{if .PunchError}}<p class="diag-error">{{.PunchError}}</p>{{end}}
+                {{if .PunchWebhook}}<p class="diag-context">{{.PunchWebhook}}</p>{{end}}
+              </div>
+            {{else}}
+              <div class="diag-state"><p>启动时配置 <code>-rendezvous</code> 即可进行两端测试。</p></div>
+            {{end}}
+          </section>
+
+          <section class="panel diag-panel" aria-labelledby="publish-heading">
+            <header class="diag-panel-heading"><div><h2 id="publish-heading">HTTPS 与发布</h2><p>查看外部探针结果和 Webhook 投递状态。</p></div></header>
+            <div id="publish-result" data-live>
+              {{with .HTTPS}}
+                <p><strong>外部探针已验证</strong></p>
+                <dl class="diag-facts"><div><dt>访问地址</dt><dd><code>{{.URL}}</code></dd></div><div><dt>检测时间</dt><dd><time>{{time .Checked}}</time></dd></div></dl>
+              {{end}}
+              {{if .HTTPSError}}<p class="diag-error">HTTPS 验证失败。{{.HTTPSError}}</p>{{end}}
+              {{if .Verify}}
+                {{if not (or .HTTPS .HTTPSError)}}<div class="diag-state"><p>等待外部 HTTPS 验证。</p></div>{{end}}
+              {{else}}
+                <div class="diag-state"><p>配置外部探针后，可验证并发布浏览器 HTTPS 地址。</p></div>
+              {{end}}
+              {{if .ProbeWebhook}}<p class="diag-context">{{.ProbeWebhook}}</p>{{end}}
+              {{if .TCPWebhook}}<p class="diag-context">{{.TCPWebhook}}</p>{{end}}
+              {{if and .Webhook (not .ProbeWebhook) (not .TCPWebhook)}}<p class="diag-context">等待可发布的检测结果。</p>{{end}}
+            </div>
+          </section>
+        </div>
+        <p class="diag-context">IP 所属国家或地区以离线数据库的网段归属为准。缺少标签时，可核对是否为私有地址或数据库未覆盖的地址。 <a href="https://db-ip.com/">IP Geolocation by DB-IP</a> · Country Lite {{.RegionVersion}}</p>
+      </main>
+    </div>
+  </div>
+</body>
+</html>
+{{define "ip-region"}}{{if .}}<span class="diag-region" data-region="{{.}}">{{.}}</span>{{end}}{{end}}
+{{define "diagnostic-samples"}}
+  {{if .Samples}}
+  <table class="diag-table">
+    <thead><tr><th scope="col">STUN 服务器</th><th scope="col">观察到的外部地址或错误</th></tr></thead>
+    <tbody>
+    {{range .Samples}}
+      <tr>
+        <td><code>{{.Server}}</code>{{if eq .Server .Endpoint}}{{template "ip-region" .EndpointRegion}}{{else if .Endpoint}}<small><code>{{.Endpoint}}</code>{{template "ip-region" .EndpointRegion}}</small>{{end}}</td>
+        <td>{{if .Mapped}}<code>{{.Mapped}}</code>{{template "ip-region" .Region}}{{else}}失败 · {{.Error}}{{end}}{{if .Local}}<small>本地 <code>{{.Local}}</code></small>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{end}}
+{{end}}
+{{define "diagnostic-picker"}}
+  <details class="diag-picker">
+    <summary>{{upper .Protocol}} 诊断服务器 · {{if .Custom}}自定义{{else}}跟随默认{{end}} · {{.Count}} 台</summary>
+    <form method="post" action="/action">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="protocol" value="{{.Protocol}}">
+      <fieldset class="diag-source">
+        <legend>诊断服务器来源</legend>
+        <label><input type="radio" name="source" value="inherit" {{if not .Custom}}checked{{end}}> 跟随默认</label>
+        <label><input type="radio" name="source" value="custom" {{if .Custom}}checked{{end}}> 自定义选择</label>
+      </fieldset>
+      {{if .Options}}
+      <fieldset>
+        <legend>用于本协议诊断的服务器</legend>
+        <div class="diag-pick-list">
+          {{range .Options}}<label><input type="checkbox" name="server" value="{{.Address}}" {{if .Checked}}checked{{end}}> <code>{{.Address}}</code></label>{{end}}
+        </div>
+      </fieldset>
+      {{else}}
+      <p class="diag-context">可在 <a href="/stun">STUN 服务器</a> 添加候选服务器。</p>
+      {{end}}
+      <p class="diag-context">此选择仅用于网络诊断。穿透规则的生效列表在 STUN 服务器页设置。</p>
+      <button class="diag-button" name="action" value="probe-config" data-job {{if .Busy}}disabled{{end}}>保存并检测</button>
+    </form>
+  </details>
+{{end}}
