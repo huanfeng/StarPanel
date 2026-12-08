@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -84,9 +85,27 @@ func TestRuleIntegrationRequiresBearerAndReturnsOnlyScopedEndpoint(t *testing.T)
 	}
 }
 
-func TestManagementRequiresTLSOutsideLoopback(t *testing.T) {
-	err := runWeb(t.Context(), []string{"-listen", "192.0.2.1:8789"})
-	if err == nil || !strings.Contains(err.Error(), "TLS") && !strings.Contains(err.Error(), "-tls-cert") {
-		t.Fatalf("expected non-loopback HTTP to be rejected, got %v", err)
+// 非回环监听必须使用 TLS：没有提供证书时自动生成自签名证书，而不是退回明文 HTTP 或拒绝启动。
+func TestManagementGeneratesSelfSignedTLSOutsideLoopback(t *testing.T) {
+	t.Setenv("EASYPANEL_ADMIN_USER", "admin")
+	t.Setenv("EASYPANEL_ADMIN_PASSWORD", "a-long-enough-password")
+	rulesFile := filepath.Join(t.TempDir(), "rules.json")
+	// 192.0.2.1 属于 TEST-NET，本机无法绑定，因此启动会在监听阶段失败；
+	// 这里只关心 TLS 校验已通过并且证书已准备好。
+	err := runWeb(t.Context(), []string{"-listen", "192.0.2.1:8789", "-rules-file", rulesFile})
+	if err != nil && (strings.Contains(err.Error(), "-tls-cert") || strings.Contains(err.Error(), "self-signed")) {
+		t.Fatalf("non-loopback without a certificate must fall back to a self-signed one, got %v", err)
+	}
+	for _, name := range []string{"cert.pem", "key.pem"} {
+		if _, statErr := os.Stat(filepath.Join(rulesFile+".tls", name)); statErr != nil {
+			t.Fatalf("expected generated %s: %v (runWeb error: %v)", name, statErr, err)
+		}
+	}
+}
+
+func TestManagementRejectsHalfConfiguredTLS(t *testing.T) {
+	err := runWeb(t.Context(), []string{"-listen", "127.0.0.1:8789", "-tls-cert", "only-cert.pem"})
+	if err == nil || !strings.Contains(err.Error(), "together") {
+		t.Fatalf("expected -tls-cert without -tls-key to be rejected, got %v", err)
 	}
 }
