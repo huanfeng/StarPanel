@@ -165,6 +165,13 @@ func (m *Manager) checkBasicAuth(w http.ResponseWriter, r *http.Request, site *r
 		return false
 	}
 	user, pass, ok := r.BasicAuth()
+	// 状态表被占满、共享预算用尽时，无法登记的来源只放行"刚验证过的有效凭据"，
+	// 这样攻击者占满状态表也不会把合法用户一并锁在外面；猜测永远命不中缓存，仍被拒绝。
+	if wait, over := m.limiter.overflowBlocked(key); over && !(ok && site.auth.cached(user, pass)) {
+		w.Header().Set("Retry-After", retrySeconds(wait))
+		http.Error(w, "429 Too Many Requests", http.StatusTooManyRequests)
+		return false
+	}
 	if ok {
 		switch site.auth.check(user, pass, m.authSem) {
 		case authOK:

@@ -87,6 +87,16 @@ var deriveKey = func(pass string, salt []byte, iter int) ([]byte, error) {
 	return pbkdf2.Key(sha256.New, pass, salt, iter, pbkdfKeyLen)
 }
 
+// cached 报告该凭据是否刚被成功验证过。命中缓存本身就是"凭据有效"的证明，
+// 不需要 PBKDF2，也不是猜测。
+func (c *basicChecker) cached(user, pass string) bool {
+	token := sha256.Sum256([]byte(user + "\x00" + pass))
+	c.mu.Lock()
+	_, hit := c.cache[token]
+	c.mu.Unlock()
+	return hit
+}
+
 // check 校验凭据。sem 非 nil 时限制 PBKDF2 的全局并发，拿不到名额立即返回 authBusy，不排队。
 func (c *basicChecker) check(user, pass string, sem chan struct{}) authResult {
 	token := sha256.Sum256([]byte(user + "\x00" + pass))

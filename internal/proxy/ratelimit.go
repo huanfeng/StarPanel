@@ -69,10 +69,6 @@ func (l *authLimiter) blocked(key string) (time.Duration, bool) {
 	defer l.mu.Unlock()
 	e := l.entries[key]
 	if e == nil {
-		// 表已满且共享预算用尽：无法记录的来源在窗口内一律视为锁定（fail-closed）。
-		if len(l.entries) >= l.max && l.overflowFails >= authOverflowBudget && now.Sub(l.overflowStart) < l.window {
-			return l.window - now.Sub(l.overflowStart), true
-		}
 		return 0, false
 	}
 	if now.Before(e.lockedUntil) {
@@ -108,6 +104,21 @@ func (l *authLimiter) fail(key string) {
 	if e.fails >= l.threshold {
 		e.lockedUntil = now.Add(l.lock)
 	}
+}
+
+// overflowBlocked 报告该来源是否属于"表已满、共享预算已用尽"而无法登记的来源。
+// 它与 blocked 分开：这类来源并没有被证明在猜测，调用方应允许已被验证过的凭据通过。
+func (l *authLimiter) overflowBlocked(key string) (time.Duration, bool) {
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, tracked := l.entries[key]; tracked {
+		return 0, false
+	}
+	if len(l.entries) >= l.max && l.overflowFails >= authOverflowBudget && now.Sub(l.overflowStart) < l.window {
+		return l.window - now.Sub(l.overflowStart), true
+	}
+	return 0, false
 }
 
 // noteOverflow 记录一次"无法登记来源"的失败，供 blocked 判定共享预算是否用尽。

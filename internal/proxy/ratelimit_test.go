@@ -131,7 +131,7 @@ func TestLimiterOverflowFailsClosed(t *testing.T) {
 	if len(l.entries) != 4 {
 		t.Fatalf("不应登记新来源: %d", len(l.entries))
 	}
-	if _, blocked := l.blocked("never-seen"); !blocked {
+	if _, blocked := l.overflowBlocked("never-seen"); !blocked {
 		t.Fatal("预算用尽后，无法登记的新来源应被拒绝")
 	}
 	for i := range 4 {
@@ -140,8 +140,41 @@ func TestLimiterOverflowFailsClosed(t *testing.T) {
 		}
 	}
 	clock.add(authLockDuration + authFailWindow + time.Second)
-	if _, blocked := l.blocked("never-seen"); blocked {
+	if _, blocked := l.overflowBlocked("never-seen"); blocked {
 		t.Fatal("窗口与锁定期过后应恢复")
+	}
+}
+
+// 攻击者占满状态表后，合法用户（凭据已被验证过）仍能通过；猜测则被拒绝。
+func TestOverflowStillAdmitsVerifiedCredentials(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	e, base := authEnv(t, clock)
+	if c := attempt(t, base, "alice", "hunter2").StatusCode; c != 200 { // 先成功一次，写入缓存
+		t.Fatal(c)
+	}
+	// 模拟状态表被锁定项占满且共享预算已用尽。
+	l := e.m.limiter
+	l.max = 2
+	for i := range 2 {
+		for range authFailThreshold {
+			l.fail(fmt.Sprint("lock", i))
+		}
+	}
+	for i := range authOverflowBudget {
+		l.fail(fmt.Sprint("x", i))
+	}
+	n := countDerives(t)
+	if c := attempt(t, base, "alice", "hunter2").StatusCode; c != 200 {
+		t.Fatalf("已验证的凭据应在溢出时仍可通过: %d", c)
+	}
+	if c := attempt(t, base, "alice", "wrong-guess").StatusCode; c != 429 {
+		t.Fatalf("猜测应被拒绝: %d", c)
+	}
+	if c := attempt(t, base, "mallory", "hunter2").StatusCode; c != 429 {
+		t.Fatalf("未验证过的用户名/密码组合应被拒绝: %d", c)
+	}
+	if n.Load() != 0 {
+		t.Fatalf("溢出期间不应为被拒绝的请求执行 PBKDF2: %d", n.Load())
 	}
 }
 
