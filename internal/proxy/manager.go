@@ -57,7 +57,6 @@ type ListenerStatus struct {
 }
 
 type Status struct {
-	Enabled   bool             `json:"enabled"`
 	Listeners []ListenerStatus `json:"listeners"`
 }
 
@@ -93,6 +92,8 @@ type Manager struct {
 	certs     *certStore
 	transport [2]*http.Transport // 0 校验上游证书，1 跳过校验
 	hop       string
+	limiter   *authLimiter
+	authSem   chan struct{}
 }
 
 func Open(parent context.Context, opts Options) (*Manager, error) {
@@ -110,6 +111,8 @@ func Open(parent context.Context, opts Options) (*Manager, error) {
 	_, _ = rand.Read(token[:])
 	m.hop = hex.EncodeToString(token[:])
 	m.log = newEventLog(m.now)
+	m.limiter = newAuthLimiter(m.now)
+	m.authSem = make(chan struct{}, authMaxConcurrent)
 	m.transport = [2]*http.Transport{newTransport(false), newTransport(true)}
 	m.certs = newCertStore(opts.Certs, m.log, m.siteCertFiles, m.defaultCertFiles)
 	m.rebuildLocked()
@@ -166,7 +169,7 @@ func (m *Manager) Status() Status {
 }
 
 func (m *Manager) statusLocked() Status {
-	st := Status{Enabled: m.settings.Enabled, Listeners: []ListenerStatus{}}
+	st := Status{Listeners: []ListenerStatus{}}
 	for _, l := range m.listeners {
 		st.Listeners = append(st.Listeners, l.status)
 	}
@@ -425,10 +428,7 @@ func (m *Manager) reconcile() {
 	m.mu.RLock()
 	settings := m.settings
 	m.mu.RUnlock()
-	var want []endpoint
-	if settings.Enabled {
-		want = settings.endpoints()
-	}
+	want := settings.endpoints()
 	var keep []*listener
 	var stop []*listener
 	m.mu.RLock()

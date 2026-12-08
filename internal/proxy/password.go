@@ -74,23 +74,45 @@ func newBasicChecker(b *BasicAuth) (*basicChecker, error) {
 	return &basicChecker{username: b.Username, hash: h}, nil
 }
 
-func (c *basicChecker) check(user, pass string) bool {
+type authResult int
+
+const (
+	authOK authResult = iota
+	authFail
+	authBusy // 并发名额已满，未执行校验
+)
+
+// deriveKey 可在测试中替换以统计 PBKDF2 执行次数。
+var deriveKey = func(pass string, salt []byte, iter int) ([]byte, error) {
+	return pbkdf2.Key(sha256.New, pass, salt, iter, pbkdfKeyLen)
+}
+
+// check 校验凭据。sem 非 nil 时限制 PBKDF2 的全局并发，拿不到名额立即返回 authBusy，不排队。
+func (c *basicChecker) check(user, pass string, sem chan struct{}) authResult {
 	token := sha256.Sum256([]byte(user + "\x00" + pass))
 	c.mu.Lock()
 	_, hit := c.cache[token]
 	c.mu.Unlock()
 	if hit {
-		return true
+		return authOK
+	}
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		default:
+			return authBusy
+		}
 	}
 	// 无论用户名是否匹配都计算哈希，避免通过耗时探测用户名。
-	key, err := pbkdf2.Key(sha256.New, pass, c.hash.salt, c.hash.iter, pbkdfKeyLen)
+	key, err := deriveKey(pass, c.hash.salt, c.hash.iter)
 	if err != nil {
-		return false
+		return authFail
 	}
 	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(c.username))
 	passOK := subtle.ConstantTimeCompare(key, c.hash.key)
 	if userOK&passOK != 1 {
-		return false
+		return authFail
 	}
 	c.mu.Lock()
 	if c.cache == nil || len(c.cache) >= authCacheMax {
@@ -98,5 +120,5 @@ func (c *basicChecker) check(user, pass string) bool {
 	}
 	c.cache[token] = struct{}{}
 	c.mu.Unlock()
-	return true
+	return authOK
 }

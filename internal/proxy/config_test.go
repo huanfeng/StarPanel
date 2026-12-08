@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"runtime"
 	"strings"
@@ -193,7 +194,7 @@ func TestPersistenceReload(t *testing.T) {
 		t.Fatalf("%+v", list)
 	}
 	// 重载后哈希仍可用于认证。
-	if !m2.router.Load().match("app.example.com", "/x/y").auth.check("u", "pw") {
+	if m2.router.Load().match("app.example.com", "/x/y").auth.check("u", "pw", nil) != authOK {
 		t.Fatal("重载后认证失败")
 	}
 }
@@ -250,5 +251,34 @@ func TestPublicJSONShape(t *testing.T) {
 		if !strings.Contains(string(out), key) {
 			t.Errorf("缺少 %s: %s", key, out)
 		}
+	}
+}
+
+func TestLegacyEnabledFieldInConfigIsIgnored(t *testing.T) {
+	path := t.TempDir() + "/old.json"
+	old := `{"version":1,"settings":{"enabled":true,"http_listen":":8080","https_listen":"","listen_ipv6":false,` +
+		`"redirect_http_to_https":false,"default_cert_file":"","default_key_file":""},"sites":[]}`
+	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings, _, err := readConfig(path)
+	if err != nil || settings.HTTPListen != ":8080" {
+		t.Fatalf("%v %+v", err, settings)
+	}
+	// 重新保存后不再写出 enabled。
+	if err := writeConfig(path, settings, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), `"enabled"`) {
+		t.Fatalf("不应再写出 enabled: %s", raw)
+	}
+	m, err := Open(t.Context(), Options{Path: path, Listen: func(string, string) (net.Listener, error) { return net.Listen("tcp4", "127.0.0.1:0") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if len(m.Status().Listeners) != 1 {
+		t.Fatal("Manager 存在即启用，只要配置了监听就应启动")
 	}
 }

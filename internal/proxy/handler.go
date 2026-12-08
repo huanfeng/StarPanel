@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"strconv"
 	"strings"
+	"time"
 )
 
 func (m *Manager) buildRoute(site Site, stats *siteStats) (*route, error) {
@@ -124,13 +126,8 @@ func (m *Manager) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "403 Forbidden", http.StatusForbidden)
 		return
 	}
-	if site.auth != nil {
-		user, pass, ok := r.BasicAuth()
-		if !ok || !site.auth.check(user, pass) {
-			w.Header().Set("WWW-Authenticate", `Basic realm="EasyPanel", charset="UTF-8"`)
-			http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
-			return
-		}
+	if site.auth != nil && !m.checkBasicAuth(w, r, site) {
+		return
 	}
 	site.proxy.ServeHTTP(w, r)
 }
@@ -155,4 +152,36 @@ func (m *Manager) serveACMEChallenge(w http.ResponseWriter, r *http.Request) boo
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.WriteString(w, keyAuth)
 	return true
+}
+
+// checkBasicAuth 返回是否通过。先查锁定（含缓存命中也不绕过），再校验；
+// 被锁定的来源不会触发 PBKDF2。没有携带凭据的请求不计入失败（浏览器首次请求本就没有）。
+func (m *Manager) checkBasicAuth(w http.ResponseWriter, r *http.Request, site *route) bool {
+	ip, _ := clientIP(r.RemoteAddr)
+	key := limiterKey(ip)
+	if wait, locked := m.limiter.blocked(key); locked {
+		w.Header().Set("Retry-After", retrySeconds(wait))
+		http.Error(w, "429 Too Many Requests", http.StatusTooManyRequests)
+		return false
+	}
+	user, pass, ok := r.BasicAuth()
+	if ok {
+		switch site.auth.check(user, pass, m.authSem) {
+		case authOK:
+			m.limiter.success(key)
+			return true
+		case authBusy:
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "503 Service Unavailable", http.StatusServiceUnavailable)
+			return false
+		}
+		m.limiter.fail(key)
+	}
+	w.Header().Set("WWW-Authenticate", `Basic realm="EasyPanel", charset="UTF-8"`)
+	http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
+	return false
+}
+
+func retrySeconds(d time.Duration) string {
+	return strconv.Itoa(int((d + time.Second - 1) / time.Second))
 }

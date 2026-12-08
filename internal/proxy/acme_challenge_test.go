@@ -21,7 +21,7 @@ func TestACMEChallengeOnHTTPOnly(t *testing.T) {
 		}
 	})
 	e.addSite(be.URL, nil)
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: "127.0.0.1:0", HTTPSListen: "127.0.0.1:0",
+	if _, err := e.m.SetSettings(Settings{HTTPListen: "127.0.0.1:0", HTTPSListen: "127.0.0.1:0",
 		RedirectHTTPToHTTPS: true, DefaultCertFile: cert, DefaultKeyFile: key}); err != nil {
 		t.Fatal(err)
 	}

@@ -59,7 +59,7 @@ func (s *certStore) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate
 			if err == nil {
 				return cert, nil
 			}
-			s.log.addLimited("cert:"+cf, "error", "cert", fmt.Sprintf("站点证书 %s 加载失败: %v", cf, err))
+			s.log.addLimited("cert-file:"+cf, "error", "cert", fmt.Sprintf("站点证书 %s 加载失败: %v", cf, err))
 		}
 		if s.provider != nil {
 			cert, err := s.provider.GetCertificate(hello)
@@ -67,7 +67,7 @@ func (s *certStore) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate
 				return cert, nil
 			}
 			if err != nil {
-				s.log.addLimited("provider:"+host, "error", "cert", fmt.Sprintf("证书提供者无法为 %s 提供证书: %v", host, err))
+				s.log.addLimited("provider", "error", "cert", fmt.Sprintf("证书提供者无法为 %s 提供证书: %v", safeText(host), err))
 			}
 		}
 	}
@@ -76,9 +76,9 @@ func (s *certStore) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate
 		if err == nil {
 			return cert, nil
 		}
-		s.log.addLimited("cert:"+cf, "error", "cert", fmt.Sprintf("默认证书 %s 加载失败: %v", cf, err))
+		s.log.addLimited("cert-file:"+cf, "error", "cert", fmt.Sprintf("默认证书 %s 加载失败: %v", cf, err))
 	}
-	s.log.addLimited("nocert:"+host, "error", "cert", fmt.Sprintf("没有可用于 %q 的证书", host))
+	s.log.addLimited("nocert", "error", "cert", fmt.Sprintf("没有可用于 %q 的证书", safeText(host)))
 	return nil, fmt.Errorf("no certificate for %q", host)
 }
 
@@ -110,7 +110,7 @@ func (s *certStore) load(certFile, keyFile string) (*tls.Certificate, error) {
 	}
 	if err != nil {
 		if cached != nil {
-			s.log.addLimited("stale:"+certFile, "warn", "cert", fmt.Sprintf("证书 %s 重新加载失败，继续使用旧证书: %v", certFile, err))
+			s.log.addLimited("cert-stale:"+certFile, "warn", "cert", fmt.Sprintf("证书 %s 重新加载失败，继续使用旧证书: %v", certFile, err))
 			return cached.cert, nil
 		}
 		return nil, err

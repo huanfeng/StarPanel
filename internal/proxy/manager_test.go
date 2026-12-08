@@ -45,13 +45,13 @@ func TestIPv6ListenIsOptionalAndUsesInjectedListen(t *testing.T) {
 			return net.Listen("tcp4", "127.0.0.1:0")
 		}
 	})
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: ":8080"}); err != nil {
+	if _, err := e.m.SetSettings(Settings{HTTPListen: ":8080"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 1 || calls[0] != "tcp4 0.0.0.0:8080" {
 		t.Fatalf("默认只监听 IPv4: %v", calls)
 	}
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: ":8080", ListenIPv6: true}); err != nil {
+	if _, err := e.m.SetSettings(Settings{HTTPListen: ":8080", ListenIPv6: true}); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 2 || calls[1] != "tcp6 [::]:8080" {
@@ -66,7 +66,7 @@ func TestListenersStartStopAndServe(t *testing.T) {
 	be := echoBackend(t)
 	e := newEnv(t, nil)
 	e.addSite(be.URL, nil)
-	st, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: "127.0.0.1:0"})
+	st, err := e.m.SetSettings(Settings{HTTPListen: "127.0.0.1:0"})
 	if err != nil || len(st.Listeners) != 1 || st.Listeners[0].State != "listening" {
 		t.Fatalf("%v %+v", err, st)
 	}
@@ -75,14 +75,14 @@ func TestListenersStartStopAndServe(t *testing.T) {
 		t.Fatal(body)
 	}
 	// 相同设置再次应用：监听保持不变（同一个端口）。
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: "127.0.0.1:0", RedirectHTTPToHTTPS: true}); err != nil {
+	if _, err := e.m.SetSettings(Settings{HTTPListen: "127.0.0.1:0", RedirectHTTPToHTTPS: true}); err != nil {
 		t.Fatal(err)
 	}
 	if listenerAddr(t, e.m, "http") != addr {
 		t.Fatal("未变化的监听不应重启")
 	}
 	// 关闭。
-	st, _ = e.m.SetSettings(Settings{Enabled: false, HTTPListen: "127.0.0.1:0"})
+	st, _ = e.m.SetSettings(Settings{})
 	if len(st.Listeners) != 0 {
 		t.Fatalf("%+v", st)
 	}
@@ -99,7 +99,7 @@ func TestPortConflictReportedWithoutAffectingOthers(t *testing.T) {
 	}
 	defer busy.Close()
 	e := newEnv(t, nil)
-	st, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: busy.Addr().String(), HTTPSListen: "127.0.0.1:0"})
+	st, err := e.m.SetSettings(Settings{HTTPListen: busy.Addr().String(), HTTPSListen: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatalf("端口占用不应使设置保存失败: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestHTTPToHTTPSRedirect(t *testing.T) {
 	cert, key := genCert(t, dir, "d", "default.test", "default.test")
 	e := newEnv(t, nil)
 	e.addSite(be.URL, nil)
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: "127.0.0.1:0", HTTPSListen: "127.0.0.1:0",
+	if _, err := e.m.SetSettings(Settings{HTTPListen: "127.0.0.1:0", HTTPSListen: "127.0.0.1:0",
 		RedirectHTTPToHTTPS: true, DefaultCertFile: cert, DefaultKeyFile: key}); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestRedirectSkippedWhenHTTPSNotListening(t *testing.T) {
 	defer busy.Close()
 	e := newEnv(t, nil)
 	e.addSite(be.URL, nil)
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: "127.0.0.1:0", HTTPSListen: busy.Addr().String(), RedirectHTTPToHTTPS: true}); err != nil {
+	if _, err := e.m.SetSettings(Settings{HTTPListen: "127.0.0.1:0", HTTPSListen: busy.Addr().String(), RedirectHTTPToHTTPS: true}); err != nil {
 		t.Fatal(err)
 	}
 	if resp, _ := get(t, "http://"+listenerAddr(t, e.m, "http"), "app.example.com", "/", nil); resp.StatusCode != 200 {
@@ -188,7 +188,7 @@ func TestSelfLoopPrevention(t *testing.T) {
 			return []netip.Addr{netip.MustParseAddr("192.168.1.99")}
 		}
 	})
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: ":18080", HTTPSListen: "192.168.1.10:18443"}); err != nil {
+	if _, err := e.m.SetSettings(Settings{HTTPListen: ":18080", HTTPSListen: "192.168.1.10:18443"}); err != nil {
 		t.Fatal(err)
 	}
 	// 注意：真实监听可能因端口占用失败，这与防自环校验无关。
@@ -223,7 +223,7 @@ func TestSelfLoopPrevention(t *testing.T) {
 func TestSettingsChangeRejectedWhenExistingSiteWouldLoop(t *testing.T) {
 	e := newEnv(t, nil)
 	e.addSite("http://127.0.0.1:18090", nil)
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: ":18090"}); err == nil {
+	if _, err := e.m.SetSettings(Settings{HTTPListen: ":18090"}); err == nil {
 		t.Fatal("监听端口与现有站点上游相同应被拒绝")
 	}
 	if e.m.Settings().HTTPListen != "" || len(e.m.Status().Listeners) != 0 {
@@ -246,7 +246,7 @@ func TestLifecycleLogsAndClose(t *testing.T) {
 			t.Errorf("缺少日志 %q: %s", want, joined)
 		}
 	}
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPListen: "127.0.0.1:0"}); err != nil {
+	if _, err := e.m.SetSettings(Settings{HTTPListen: "127.0.0.1:0"}); err != nil {
 		t.Fatal(err)
 	}
 	addr := listenerAddr(t, e.m, "http")

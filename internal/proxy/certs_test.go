@@ -53,7 +53,7 @@ func TestSNICertSelectionOrder(t *testing.T) {
 	e.addSite("http://127.0.0.1:9", func(s *Site) {
 		s.Hosts = []string{"*.wild.example.com", "acme.example.com"} // 无站点证书 -> 证书提供者
 	})
-	if _, err := e.m.SetSettings(Settings{Enabled: false, DefaultCertFile: defC, DefaultKeyFile: defK}); err != nil {
+	if _, err := e.m.SetSettings(Settings{DefaultCertFile: defC, DefaultKeyFile: defK}); err != nil {
 		t.Fatal(err)
 	}
 	get := func(sni string) (string, error) {
@@ -160,7 +160,7 @@ func TestHTTPSEndToEndWithSNI(t *testing.T) {
 	be := echoBackend(t)
 	e := newEnv(t, nil)
 	e.addSite(be.URL, func(s *Site) { s.TLS = SiteTLS{CertFile: siteC, KeyFile: siteK} })
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPSListen: "127.0.0.1:0", DefaultCertFile: defC, DefaultKeyFile: defK}); err != nil {
+	if _, err := e.m.SetSettings(Settings{HTTPSListen: "127.0.0.1:0", DefaultCertFile: defC, DefaultKeyFile: defK}); err != nil {
 		t.Fatal(err)
 	}
 	addr := listenerAddr(t, e.m, "https")
@@ -171,7 +171,7 @@ func TestHTTPSEndToEndWithSNI(t *testing.T) {
 		t.Fatalf("%q %v", cn, err)
 	}
 	// 去掉默认证书后，未知 SNI 握手失败。
-	if _, err := e.m.SetSettings(Settings{Enabled: true, HTTPSListen: "127.0.0.1:0"}); err != nil {
+	if _, err := e.m.SetSettings(Settings{HTTPSListen: "127.0.0.1:0"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := peerCN(t, listenerAddr(t, e.m, "https"), "other.example.com"); err == nil {

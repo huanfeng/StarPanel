@@ -28,7 +28,6 @@ const (
 
 // Settings 是全局反向代理设置（单例）。
 type Settings struct {
-	Enabled bool `json:"enabled"`
 	// HTTPListen / HTTPSListen 形如 ":80"、"127.0.0.1:8080"、"[::1]:443"；空表示不监听。
 	HTTPListen  string `json:"http_listen"`
 	HTTPSListen string `json:"https_listen"`
@@ -482,10 +481,16 @@ func parseCIDR(raw string) (netip.Prefix, error) {
 	return netip.PrefixFrom(a, a.BitLen()), nil
 }
 
+// fileSettings 在读取时兼容旧版本写入的 "enabled" 字段（已由全局功能开关取代，直接忽略）。
+type fileSettings struct {
+	Settings
+	LegacyEnabled *bool `json:"enabled,omitempty"`
+}
+
 type persisted struct {
-	Version  int      `json:"version"`
-	Settings Settings `json:"settings"`
-	Sites    []Site   `json:"sites"`
+	Version  int          `json:"version"`
+	Settings fileSettings `json:"settings"`
+	Sites    []Site       `json:"sites"`
 }
 
 func readConfig(path string) (Settings, []Site, error) {
@@ -516,7 +521,7 @@ func readConfig(path string) (Settings, []Site, error) {
 	if saved.Version != 1 || len(saved.Sites) > maxSites {
 		return Settings{}, nil, errors.New("配置版本或站点数量无效")
 	}
-	if err := saved.Settings.normalize(false); err != nil {
+	if err := saved.Settings.Settings.normalize(false); err != nil {
 		return Settings{}, nil, err
 	}
 	ids := make(map[string]bool)
@@ -530,7 +535,7 @@ func readConfig(path string) (Settings, []Site, error) {
 			return Settings{}, nil, fmt.Errorf("站点 %q: %w", site.Name, err)
 		}
 	}
-	return saved.Settings, saved.Sites, nil
+	return saved.Settings.Settings, saved.Sites, nil
 }
 
 func validID(id string) bool {
@@ -562,7 +567,7 @@ func writeConfig(path string, settings Settings, sites []Site) error {
 	}
 	encoder := json.NewEncoder(tmp)
 	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(persisted{Version: 1, Settings: settings, Sites: sites}); err != nil {
+	if err := encoder.Encode(persisted{Version: 1, Settings: fileSettings{Settings: settings}, Sites: sites}); err != nil {
 		return err
 	}
 	info, err := tmp.Stat()

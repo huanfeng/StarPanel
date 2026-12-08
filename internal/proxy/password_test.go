@@ -21,11 +21,11 @@ func TestPasswordHashAndCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.check("admin", "pässword") || !c.check("admin", "pässword") { // 第二次走缓存
+	if c.check("admin", "pässword", nil) != authOK || c.check("admin", "pässword", nil) != authOK { // 第二次走缓存
 		t.Fatal("正确凭据应通过")
 	}
 	for _, bad := range [][2]string{{"admin", "x"}, {"Admin", "pässword"}, {"", ""}, {"admin", ""}} {
-		if c.check(bad[0], bad[1]) {
+		if c.check(bad[0], bad[1], nil) != authFail {
 			t.Errorf("%v 不应通过", bad)
 		}
 	}
