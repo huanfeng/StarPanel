@@ -36,7 +36,17 @@ docker compose up -d --build
 
 ### HTTPS 管理入口
 
-管理监听使用具体 IP。对非回环地址直接监听时，须配置 `-tls-cert` 和 `-tls-key`。使用自有域名时，证书须覆盖该域名，并用 `-public-url` 指定浏览器实际访问的 HTTPS 地址，例如 `https://panel.example.net:8789`。
+管理监听使用具体 IP，默认只监听回环地址 `127.0.0.1:8789`。
+
+**在局域网内直接使用**：把 `-listen` 改为宿主的局域网 IP，例如 `-listen 192.168.1.10:8789`。未提供证书时，EasyPanel 会自动生成自签名证书并启用 HTTPS，无需自备证书。证书和私钥保存在 `<规则文件>.tls/`（Docker 中是 `/data/rules.json.tls/`），重启后复用；监听地址变化或临近到期（5 年有效期）时自动重新生成。首次访问浏览器会提示证书不受信任，核对启动日志中打印的 SHA-256 指纹后选择继续访问即可。Docker 部署时在 `compose.override.yaml` 里覆盖启动命令：
+
+```yaml
+services:
+  easypanel:
+    command: [web, -rules-file, /data/rules.json, -listen, "192.168.1.10:8789"]
+```
+
+不支持明文 HTTP：管理密码和会话不应在网络上明文传输。需要受浏览器信任的证书时，配置 `-tls-cert` 和 `-tls-key`。使用自有域名时，证书须覆盖该域名，并用 `-public-url` 指定浏览器实际访问的 HTTPS 地址，例如 `https://panel.example.net:8789`。
 
 若由同一台宿主机的反向代理提供 HTTPS，保留 EasyPanel 默认的回环监听，启动时设置 `-public-url https://panel.example.net`，反向代理转发到 `http://127.0.0.1:8789` 并保留原始 `Host`。管理入口适合放在局域网或 VPN 内，从公网使用的 CC Remote 业务端口可以单独验证。Docker 中可在本地 `compose.override.yaml` 覆盖命令，例如：
 
@@ -45,6 +55,49 @@ services:
   easypanel:
     command: [web, -rules-file, /data/rules.json, -public-url, https://panel.example.net]
 ```
+
+## 功能开关
+
+穿透规则、DDNS、Web 反代和 ACME 自动证书各有独立开关，在各自页面顶部切换，立即生效且无需重启。**关闭的功能不会创建任何后台任务**：没有协程、监听端口或定时器，已有配置仍保留，重新打开后恢复。穿透规则默认开启以保持原有行为，其余默认关闭。开关状态保存在 `rules.json.features.json`。
+
+## DDNS
+
+打开「DDNS」功能后，在 [DDNS](http://127.0.0.1:8789/ddns) 页创建任务。每个任务包含域名列表、IP 版本（IPv4、IPv6 或两者）、IP 来源和服务商。
+
+| IP 来源 | 说明 |
+| --- | --- |
+| 本机网卡 | 读取指定网卡的 IPv4／IPv6 地址，适合有公网 IP 的宽带。私网、CGNAT、链路本地地址会被过滤。 |
+| 外部 HTTP 查询 | 请求多个 IP 查询服务，要求超过半数一致。留空使用内置地址，配置两个来源时须两个都一致。 |
+| STUN 规则 | 使用某条穿透规则已通过公网验证的映射地址，仅支持 IPv4。 |
+
+| 服务商 | 说明 |
+| --- | --- |
+| Cloudflare | 使用 API Token（需 Zone DNS 编辑权限），自动匹配 Zone，记录不存在时创建，内容、TTL、代理状态无变化则跳过。 |
+| Webhook | 复用 Webhook 请求模板，额外支持 `#{domain}` 和 `#{ip_version}`。每个域名、每种 IP 版本各发送一次。 |
+
+仅在 IP 变化时才调用服务商，失败按指数退避重试。同一域名不能出现在两个启用的 Cloudflare 任务中。数据保存在 `rules.json.ddns.json`。
+
+## Web 反代
+
+打开「Web 反代」功能后，在 [Web 反代](http://127.0.0.1:8789/proxy) 页配置监听地址和站点。HTTP、HTTPS 监听地址留空表示不监听该协议，IPv6 监听（`[::]` 同端口）为可选项。**监听 80／443 需要宿主允许绑定这些端口，且不能被其他服务占用。**
+
+- **路由**：按 Host（精确域名优先于单层通配 `*.example.com`）和路径前缀（最长优先）转发到 `http://` 或 `https://` 上游，支持 WebSocket 与流式响应，可去除前缀、保留原始 Host、改写请求和响应头。
+- **访问控制**：IP／CIDR 白名单和黑名单（黑名单优先，只匹配直连的客户端地址）；可选 Basic Auth，密码以 PBKDF2 加盐哈希保存，不会回显。连续认证失败的来源会被临时锁定。
+- **证书**：站点可指定证书和私钥文件，按 SNI 选择并在文件更新后自动重载；留空时使用 ACME 签发的证书或默认证书。
+- **防护**：拒绝指向自身监听端口的上游，拒绝含 `.`／`..` 的路径。
+
+> 反代只能看到直连的客户端地址。如果前面还有 CDN 或其他代理，所有请求会共用一个来源地址，访问控制和失败锁定会一并生效。
+
+## ACME 自动证书
+
+打开「ACME 自动证书」功能后，在反代页的 ACME 区块配置。先用「测试环境（staging）」验证流程，再切换到正式环境，避免触发 Let's Encrypt 的速率限制。
+
+| 验证方式 | 要求 |
+| --- | --- |
+| HTTP-01 | 域名解析到本机，公网能访问本机 80 端口，且反代的 HTTP 监听已开启。EasyPanel 在 HTTP 监听上应答挑战，不会让 lego 另外监听。不支持通配符。 |
+| DNS-01（Cloudflare） | 需要 Cloudflare API Token，不需要开放 80 端口，支持通配符域名。 |
+
+证书在到期前约 30 天（可配置）自动续期，签发串行执行，失败按指数退避并至少间隔 10 分钟再试。证书和账号密钥保存在 `rules.json.acme/`，配置在 `rules.json.acme.json`。
 
 ### 迁移已有规则
 

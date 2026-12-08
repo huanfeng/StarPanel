@@ -159,7 +159,7 @@ type webApp struct {
 func runWeb(ctx context.Context, args []string) error {
 	var cfg webConfig
 	flags := flag.NewFlagSet("web", flag.ContinueOnError)
-	listen := flags.String("listen", "127.0.0.1:8789", "management listen address (non-loopback requires TLS)")
+	listen := flags.String("listen", "127.0.0.1:8789", "management listen address (non-loopback uses HTTPS; a self-signed certificate is generated when -tls-cert is not given)")
 	publicURL := flags.String("public-url", "", "external HTTPS management origin when using a domain or reverse proxy")
 	cert := flags.String("tls-cert", "", "management HTTPS certificate chain file")
 	keyFile := flags.String("tls-key", "", "management HTTPS private key file")
@@ -202,8 +202,25 @@ func runWeb(ctx context.Context, args []string) error {
 	if err != nil || ip.IsUnspecified() || ip.IsMulticast() {
 		return errors.New("the management address must use a specific IP, such as 127.0.0.1")
 	}
-	if (*cert == "") != (*keyFile == "") || (!ip.IsLoopback() && *cert == "") {
-		return errors.New("both -tls-cert and -tls-key are required for non-loopback management")
+	if (*cert == "") != (*keyFile == "") {
+		return errors.New("-tls-cert and -tls-key must be given together")
+	}
+	if *rulesFile == "" {
+		configDir, err := os.UserConfigDir()
+		if err != nil {
+			return fmt.Errorf("find rule configuration directory: %w", err)
+		}
+		*rulesFile = filepath.Join(configDir, "easypanel", "rules.json")
+	}
+	if !ip.IsLoopback() && *cert == "" {
+		// 非回环监听必须使用 TLS。没有提供证书时自动生成自签名证书，普通用户无需自备证书；
+		// 浏览器首次访问会提示证书不受信任，可对照启动日志里的指纹确认后信任。
+		var fingerprint string
+		*cert, *keyFile, fingerprint, err = ensureSelfSignedCert(*rulesFile+".tls", ip, time.Now())
+		if err != nil {
+			return fmt.Errorf("prepare self-signed management certificate: %w", err)
+		}
+		log.Printf("未提供 -tls-cert/-tls-key，使用自签名证书 %s（SHA-256 指纹 %s）。浏览器会提示证书不受信任，核对指纹后选择继续访问即可；也可用 -tls-cert/-tls-key 换成自己的证书。", *cert, fingerprint)
 	}
 	if *publicURL != "" {
 		u, err := url.Parse(*publicURL)
@@ -303,13 +320,6 @@ func runWeb(ctx context.Context, args []string) error {
 	}
 	jobCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if *rulesFile == "" {
-		configDir, err := os.UserConfigDir()
-		if err != nil {
-			return fmt.Errorf("find rule configuration directory: %w", err)
-		}
-		*rulesFile = filepath.Join(configDir, "easypanel", "rules.json")
-	}
 	settings, err := stunconfig.Open(*rulesFile+".stun.json",
 		strings.Split(tcpmap.DefaultServers, ","), strings.Split(stun.DefaultServers, ","))
 	if err != nil {
