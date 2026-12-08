@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Web 反代 · EasyPanel</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="stylesheet" href="/console.css">
+  <script src="/ui.js" defer></script>
+  <script src="/proxy.js" defer></script>
+</head>
+<body>
+  <div class="console-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-copy"><strong>EasyPanel</strong><small>家庭网络面板</small></span></a>
+      <p class="sidebar-label">管理</p>
+      <nav class="side-nav" aria-label="主导航">
+        <a class="nav-link" href="/"><span class="nav-icon rules" aria-hidden="true"></span>穿透规则</a>
+        <a class="nav-link" href="/stun"><span class="nav-icon servers" aria-hidden="true"></span>STUN 服务器</a>
+        <a class="nav-link" href="/ddns"><span class="nav-icon ddns" aria-hidden="true"></span>DDNS</a>
+        <a class="nav-link is-current" href="/proxy" aria-current="page"><span class="nav-icon proxy" aria-hidden="true"></span>Web 反代</a>
+        <a class="nav-link" href="/diagnostics"><span class="nav-icon diagnostic" aria-hidden="true"></span>网络诊断</a>
+      </nav>
+      <a class="sidebar-foot" href="/logout">退出登录</a>
+    </aside>
+    <div class="console-main">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>Web 反代</strong></div>
+        <p class="live-pill" id="connection-status" role="status">正在连接</p>
+      </header>
+      <main class="content ddns-console">
+        <header class="page-head">
+          <div><h1>Web 反代</h1><p>按域名与路径把 HTTP/HTTPS 请求转发到内网服务，可配置证书、访问控制与请求头改写。</p></div>
+          <button id="new-site" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加站点</button>
+        </header>
+        <p id="notice" class="notice" role="status"></p>
+
+        <section class="panel" aria-labelledby="settings-title">
+          <header class="panel-heading">
+            <div class="panel-title"><h2 id="settings-title">全局设置</h2></div>
+          </header>
+          <form class="proxy-settings" id="settings-form" novalidate>
+            <label class="check"><input type="checkbox" name="enabled">启用 Web 反代</label>
+            <div class="proxy-settings-grid">
+              <div class="field">
+                <label for="http_listen">HTTP 监听地址</label>
+                <input id="http_listen" name="http_listen" autocomplete="off" spellcheck="false" placeholder="0.0.0.0:80">
+              </div>
+              <div class="field">
+                <label for="https_listen">HTTPS 监听地址</label>
+                <input id="https_listen" name="https_listen" autocomplete="off" spellcheck="false" placeholder="0.0.0.0:443">
+              </div>
+              <div class="field editor-full">
+                <label class="check"><input type="checkbox" name="listen_ipv6">同时监听 IPv6</label>
+                <p class="help">开启后额外监听 [::] 同端口。</p>
+              </div>
+              <div class="field editor-full">
+                <label class="check"><input type="checkbox" name="redirect_http_to_https">将 HTTP 请求跳转到 HTTPS</label>
+              </div>
+              <div class="field">
+                <label for="default_cert_file">默认证书文件</label>
+                <input id="default_cert_file" name="default_cert_file" autocomplete="off" spellcheck="false" placeholder="例如 /certs/fullchain.pem">
+              </div>
+              <div class="field">
+                <label for="default_key_file">默认私钥文件</label>
+                <input id="default_key_file" name="default_key_file" autocomplete="off" spellcheck="false" placeholder="例如 /certs/privkey.pem">
+              </div>
+            </div>
+            <p class="help">站点未单独配置证书时使用默认证书。修改后需点击保存才会生效。</p>
+            <div class="proxy-settings-actions">
+              <button id="save-settings" class="primary" type="submit" disabled>保存设置</button>
+              <button id="reload-proxy" type="button" disabled>重试监听 / 重载证书</button>
+              <span id="settings-error" class="error-text" role="alert"></span>
+            </div>
+            <p class="proxy-sub">监听状态</p>
+            <ul class="proxy-listeners" id="listeners"></ul>
+          </form>
+        </section>
+
+        <section class="panel" aria-labelledby="list-title">
+          <header class="panel-heading">
+            <div class="panel-title"><h2 id="list-title">反代站点</h2><span id="site-count" hidden></span></div>
+            <button id="open-logs" type="button">运行日志</button>
+          </header>
+          <div class="ddns-list" id="site-list"></div>
+          <div class="empty" id="empty-sites">
+            <span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+            <h3 id="empty-title">正在加载站点</h3>
+            <p id="empty-description"></p>
+            <button id="empty-action" class="primary" type="button" hidden>添加站点</button>
+          </div>
+          <footer class="panel-footer" id="list-footer" hidden><span id="list-summary"></span><span id="last-sync"></span></footer>
+        </section>
+        <noscript><p class="notice error-text">Web 反代管理需要启用浏览器的 JavaScript。</p></noscript>
+      </main>
+    </div>
+  </div>
+
+  <dialog class="rule-editor" id="site-editor" aria-labelledby="editor-title">
+    <form class="ddns-editor-frame" method="post" id="site-form" novalidate>
+      <header class="drawer-head">
+        <div><p class="drawer-context">反代站点</p><h2 id="editor-title">添加站点</h2></div>
+        <button id="close-editor" class="icon-button" type="button" aria-label="关闭编辑">×</button>
+      </header>
+      <div class="drawer-body edit-body">
+        <div class="editor-section-grid">
+          <section class="form-section" aria-labelledby="basic-title">
+            <h3 id="basic-title">基本信息</h3>
+            <div class="field"><label for="name">站点名称</label><input id="name" name="name" required maxlength="100" autocomplete="off" placeholder="例如 家里 NAS"></div>
+            <div class="field">
+              <label for="hosts">域名</label>
+              <textarea id="hosts" name="hosts" rows="3" required spellcheck="false" autocapitalize="off" placeholder="每行一个，例如&#10;nas.example.com&#10;*.home.example.com" aria-describedby="hosts-help"></textarea>
+              <p class="help" id="hosts-help">每行一个域名，支持 *.example.com 通配。</p>
+            </div>
+            <div class="field">
+              <label for="path_prefix">路径前缀</label>
+              <input id="path_prefix" name="path_prefix" autocomplete="off" spellcheck="false" placeholder="留空表示整个域名，或如 /app" aria-describedby="prefix-help">
+              <p class="help" id="prefix-help">以 / 开头；多个站点匹配时，更具体的域名和更长的前缀优先。</p>
+            </div>
+            <label class="check"><input type="checkbox" name="enabled" checked>启用站点</label>
+          </section>
+          <section class="form-section" aria-labelledby="upstream-title">
+            <h3 id="upstream-title">上游</h3>
+            <div class="field">
+              <label for="upstream">上游地址</label>
+              <input id="upstream" name="upstream" inputmode="url" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.10:8080" required>
+            </div>
+            <label class="check"><input type="checkbox" name="strip_prefix">转发时去除路径前缀</label>
+            <label class="check"><input type="checkbox" name="preserve_host">保留客户端原始 Host</label>
+            <label class="check"><input type="checkbox" name="upstream_insecure_skip_verify">跳过上游 HTTPS 证书校验</label>
+            <p class="help proxy-warn" id="skip-verify-warn" hidden>风险提示：跳过校验后无法识别伪造的上游服务器，仅建议用于自签名证书的内网服务。</p>
+          </section>
+          <section class="form-section" aria-labelledby="access-title">
+            <h3 id="access-title">访问控制</h3>
+            <div class="field">
+              <label for="allow_cidrs">白名单 CIDR</label>
+              <textarea id="allow_cidrs" name="allow_cidrs" rows="3" spellcheck="false" autocapitalize="off" placeholder="每行一个，例如&#10;192.168.1.0/24" aria-describedby="acl-help"></textarea>
+              <p class="help" id="acl-help">留空表示不限制。黑名单（deny）优先于白名单；仅按直连客户端 IP 匹配，不读取 X-Forwarded-For。</p>
+            </div>
+            <div class="field">
+              <label for="deny_cidrs">黑名单 CIDR</label>
+              <textarea id="deny_cidrs" name="deny_cidrs" rows="3" spellcheck="false" autocapitalize="off" placeholder="每行一个，例如&#10;203.0.113.0/24"></textarea>
+            </div>
+            <label class="check"><input type="checkbox" name="auth_enabled">启用 Basic Auth</label>
+            <div class="field-row" id="auth-fields">
+              <div class="field"><label for="auth_username">用户名</label><input id="auth_username" name="auth_username" maxlength="100" autocomplete="off"></div>
+              <div class="field"><label for="auth_password">密码</label><input id="auth_password" name="auth_password" type="password" maxlength="256" autocomplete="new-password"></div>
+            </div>
+          </section>
+          <section class="form-section" aria-labelledby="headers-title">
+            <h3 id="headers-title">请求头 / 响应头改写</h3>
+            <div class="field">
+              <label for="request_headers">请求头（发往上游）</label>
+              <textarea id="request_headers" name="request_headers" rows="3" spellcheck="false" autocapitalize="off" placeholder="每行一个，例如&#10;X-Real-Env: home"></textarea>
+            </div>
+            <div class="field">
+              <label for="response_headers">响应头（返回客户端）</label>
+              <textarea id="response_headers" name="response_headers" rows="3" spellcheck="false" autocapitalize="off" placeholder="每行一个，例如&#10;X-Frame-Options: DENY"></textarea>
+              <p class="help">每行「Name: Value」，同名将覆盖原有值。</p>
+            </div>
+          </section>
+          <section class="form-section editor-full" aria-labelledby="tls-title">
+            <h3 id="tls-title">站点证书</h3>
+            <div class="field-row">
+              <div class="field"><label for="cert_file">证书文件</label><input id="cert_file" name="cert_file" autocomplete="off" spellcheck="false" placeholder="/certs/site.pem"></div>
+              <div class="field"><label for="key_file">私钥文件</label><input id="key_file" name="key_file" autocomplete="off" spellcheck="false" placeholder="/certs/site.key"></div>
+            </div>
+            <p class="help">留空使用默认证书或自动证书；证书与私钥需同时填写。</p>
+          </section>
+        </div>
+      </div>
+      <footer class="drawer-footer">
+        <p id="form-error" class="error-text" role="alert"></p>
+        <button id="cancel-editor" type="button">取消</button>
+        <button id="save-site" class="primary" type="submit" disabled>保存站点</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="drawer" id="log-dialog" aria-labelledby="log-title">
+    <div class="drawer-frame">
+      <header class="drawer-head">
+        <div><p class="drawer-context">Web 反代</p><h2 id="log-title" tabindex="-1">运行日志</h2></div>
+        <button id="close-logs" class="icon-button" type="button" aria-label="关闭日志">×</button>
+      </header>
+      <div class="drawer-body">
+        <section class="rule-logs" aria-label="反代运行日志">
+          <div class="logs-toolbar">
+            <label class="field"><span>级别</span><select id="log-level">
+              <option value="all">全部级别</option><option value="info">信息</option>
+              <option value="success">成功</option><option value="warn">警告</option><option value="error">错误</option>
+            </select></label>
+            <label class="field"><span>搜索日志</span><input id="log-search" type="search" placeholder="例如域名或错误" autocomplete="off"></label>
+            <button id="reload-logs" type="button">刷新</button>
+          </div>
+          <p class="help log-status" id="log-status" role="status"></p>
+          <ol class="rule-log-list" id="log-history"></ol>
+        </section>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

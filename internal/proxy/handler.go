@@ -1,0 +1,133 @@
+package proxy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"strings"
+)
+
+func (m *Manager) buildRoute(site Site, stats *siteStats) (*route, error) {
+	target, err := parseUpstream(site.Upstream)
+	if err != nil {
+		return nil, err
+	}
+	rt := &route{
+		site: site, prefix: site.PathPrefix, target: target, stats: stats,
+		allow: parsePrefixes(site.Access.AllowCIDRs), deny: parsePrefixes(site.Access.DenyCIDRs),
+	}
+	if b := site.Access.BasicAuth; b != nil {
+		if rt.auth, err = newBasicChecker(b); err != nil {
+			return nil, err
+		}
+	}
+	tr := m.transport[0]
+	if site.UpstreamInsecureSkipTLS {
+		tr = m.transport[1]
+	}
+	hasAuth := rt.auth != nil
+	rt.proxy = &httputil.ReverseProxy{
+		Transport:     tr,
+		FlushInterval: -1,
+		ErrorLog:      log.New(io.Discard, "", 0),
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			if site.StripPrefix && site.PathPrefix != "/" {
+				p := strings.TrimPrefix(pr.Out.URL.Path, site.PathPrefix)
+				if !strings.HasPrefix(p, "/") {
+					p = "/" + p
+				}
+				pr.Out.URL.Path, pr.Out.URL.RawPath = p, ""
+			}
+			pr.SetURL(target)
+			pr.SetXForwarded()
+			if site.PreserveHost {
+				pr.Out.Host = pr.In.Host
+			}
+			if hasAuth {
+				pr.Out.Header.Del("Authorization")
+			}
+			for k, v := range site.RequestHeaders {
+				pr.Out.Header.Set(k, v)
+			}
+			pr.Out.Header.Set(hopHeader, m.hop)
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			for k, v := range site.ResponseHeaders {
+				resp.Header.Set(k, v)
+			}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
+				return // 客户端已断开，不算上游故障。
+			}
+			stats.fail(m.now(), err.Error())
+			m.log.addLimited("upstream:"+site.ID, "error", "upstream",
+				fmt.Sprintf("站点 %q 访问上游 %s 失败: %v", site.Name, site.Upstream, err))
+			http.Error(w, "502 Bad Gateway", http.StatusBadGateway)
+		},
+	}
+	return rt, nil
+}
+
+func hasDotSegments(path string) bool {
+	for seg := range strings.SplitSeq(path, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) serve(w http.ResponseWriter, r *http.Request) {
+	rt := m.router.Load()
+	if rt == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Header.Get(hopHeader) == m.hop {
+		http.Error(w, "508 Loop Detected", http.StatusLoopDetected)
+		return
+	}
+	if hasDotSegments(r.URL.Path) {
+		http.Error(w, "400 Bad Request", http.StatusBadRequest)
+		return
+	}
+	host := hostOnly(r.Host)
+	if r.TLS == nil && rt.redirect && rt.hasHost(host) {
+		if port := m.httpsPort.Load(); port > 0 {
+			target := host
+			if port != 443 {
+				target = net.JoinHostPort(host, fmt.Sprint(port))
+			}
+			http.Redirect(w, r, "https://"+target+r.URL.RequestURI(), http.StatusPermanentRedirect)
+			return
+		}
+	}
+	site := rt.match(host, r.URL.Path)
+	if site == nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, "<!doctype html><title>404</title><h1>404</h1><p>未配置此站点。</p>")
+		return
+	}
+	site.stats.access(m.now())
+	if ip, ok := clientIP(r.RemoteAddr); !ok || !site.allowed(ip) {
+		http.Error(w, "403 Forbidden", http.StatusForbidden)
+		return
+	}
+	if site.auth != nil {
+		user, pass, ok := r.BasicAuth()
+		if !ok || !site.auth.check(user, pass) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="EasyPanel", charset="UTF-8"`)
+			http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
+			return
+		}
+	}
+	site.proxy.ServeHTTP(w, r)
+}

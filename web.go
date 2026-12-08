@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"easypanel/internal/ddns"
+	"easypanel/internal/proxy"
 	"easypanel/internal/publish"
 	"easypanel/internal/punch"
 	"easypanel/internal/rules"
@@ -134,6 +135,7 @@ type webApp struct {
 	socket       *net.UDPConn
 	rules        *rules.Manager
 	ddns         *ddns.Manager
+	proxy        *proxy.Manager
 	stunSettings *stunconfig.Store
 	inheritedTCP *tcpmap.Mapper
 	stunApplyMu  sync.Mutex
@@ -358,6 +360,11 @@ func runWeb(ctx context.Context, args []string) error {
 		return fmt.Errorf("load ddns: %w", err)
 	}
 	defer app.ddns.Close()
+	app.proxy, err = proxy.Open(jobCtx, proxy.Options{Path: *rulesFile + ".proxy.json"})
+	if err != nil {
+		return fmt.Errorf("load proxy: %w", err)
+	}
+	defer app.proxy.Close()
 	pollDone := make(chan struct{})
 	go func() {
 		defer close(pollDone)
@@ -432,6 +439,9 @@ func (a *webApp) routes() http.Handler {
 	}
 	if a.ddns != nil {
 		a.ddnsRoutes(mux)
+	}
+	if a.proxy != nil {
+		a.proxyRoutes(mux)
 	}
 	var browser http.Handler = mux
 	if a.adminAuth != nil {
