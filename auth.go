@@ -116,6 +116,11 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 			a.logout(w, r, id, session)
 			return
 		}
+		if r.URL.Path == "/api/session" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			w.Header().Set("Cache-Control", "no-store")
+			writeRuleJSON(w, http.StatusOK, map[string]string{"csrf": session.csrf})
+			return
+		}
 		next.ServeHTTP(w, r)
 	}))
 }
@@ -220,12 +225,21 @@ func (a *adminAuth) logout(w http.ResponseWriter, r *http.Request, id [32]byte, 
 		if !parseAdminForm(w, r) {
 			return
 		}
+		wantsJSON := strings.Contains(r.Header.Get("Accept"), "application/json")
 		if subtle.ConstantTimeCompare([]byte(session.csrf), []byte(r.PostForm.Get("csrf"))) != 1 {
+			if wantsJSON {
+				writeRuleJSON(w, http.StatusForbidden, map[string]string{"error": "操作页面已失效，请刷新后重试。"})
+				return
+			}
 			renderAccessForm(w, http.StatusForbidden, session.csrf, "操作页面已失效，请重新确认。", true)
 			return
 		}
 		a.removeSession(id)
 		a.setCookie(w, "session", "", -1)
+		if wantsJSON {
+			writeRuleJSON(w, http.StatusOK, map[string]string{"redirect": "/login"})
+			return
+		}
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 	default:
 		adminMethodNotAllowed(w)

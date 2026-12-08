@@ -37,6 +37,9 @@ var pageHTML string
 //go:embed status.js
 var statusJS string
 
+//go:embed ui.js
+var uiJS string
+
 //go:embed console.css
 var consoleCSS string
 
@@ -397,6 +400,10 @@ func runWeb(ctx context.Context, args []string) error {
 func (a *webApp) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+diagnosticsPath, a.diagnostics)
+	mux.HandleFunc("GET /ui.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(uiJS))
+	})
 	mux.HandleFunc("GET /status.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(statusJS))

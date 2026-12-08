@@ -492,3 +492,128 @@ dialog::backdrop { background: #12213a66; }
   .ddns-list { padding-inline: 12px; }
   .ddns-fact { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
+
+/* 自绘下拉列表（ui.js）：原生 select 保留在 DOM 中供表单、label 与事件使用 */
+select.ui-select-native {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-height: 0 !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+  clip-path: inset(50%) !important;
+}
+.ui-select-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #d8e0eb;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 400;
+  text-align: left;
+}
+.ui-select-btn[hidden] { display: none; }
+.ui-select-btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 45%, #d8e0eb); background: var(--surface); }
+.ui-select-btn[aria-expanded="true"] { border-color: var(--accent); }
+.ui-select-btn:disabled { opacity: .65; background: var(--raised); }
+.ui-select-btn.is-placeholder .ui-select-value { color: var(--muted); }
+.ui-select-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-select-value:empty::before { content: "\00a0"; }
+.ui-select-caret { flex: none; width: 7px; height: 7px; margin: -3px 2px 0 0; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); transition: transform .12s; }
+.ui-select-btn[aria-expanded="true"] .ui-select-caret { margin-top: 3px; transform: rotate(-135deg); }
+.toolbar .ui-select-btn { width: 122px; }
+.field .ui-select-btn { width: 100%; }
+.logs-toolbar .ui-select-btn { min-height: 36px; }
+.stun-console .ui-select-btn { padding: 7px 9px; border-color: var(--line); border-radius: 7px; }
+.stun-console .ui-select-btn:disabled { background: var(--raised); }
+.stun-console .stun-input-row button.ui-select-btn { flex: 1 1 auto; }
+.diag-form .ui-select-btn { min-height: 0; padding: .45rem .5rem; border-color: #dce4f2; border-radius: .5rem; background: #fff; color: #1a2842; }
+.ui-select-popup {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  width: max-content;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 10px 30px #17243a33, 0 1px 3px #17243a1f;
+  font-size: 14px;
+}
+.ui-select-option { position: relative; min-height: 32px; padding: 6px 10px 6px 28px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; line-height: 1.35; }
+.ui-select-option.is-active { background: var(--accent-soft); }
+.ui-select-option[aria-selected="true"] { color: var(--accent-hover); font-weight: 600; }
+.ui-select-option[aria-selected="true"]::before { content: ""; position: absolute; left: 11px; top: 50%; width: 4px; height: 8px; margin-top: -6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ui-select-option[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.ui-select-group { padding: 8px 10px 3px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.ui-select-group:not(:first-child) { margin-top: 3px; border-top: 1px solid var(--line); }
+@media (max-width: 700px) { .toolbar .ui-select-btn { width: min(25vw, 122px); } }
+@media (max-width: 530px) {
+  .toolbar .ui-select-btn { width: 100%; max-width: 126px; }
+}
+@media (prefers-color-scheme: dark) {
+  .ui-select-btn { border-color: var(--line); }
+  .ui-select-btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+  .ui-select-option[aria-selected="true"] { color: #aebfff; }
+  .ui-select-popup { box-shadow: 0 10px 30px #00000066, 0 1px 3px #00000044; }
+  .diag-form .ui-select-btn { background: var(--surface); color: var(--text); border-color: var(--line); }
+}
+
+/* 退出气泡与确认对话框（ui.js） */
+.ui-popover {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1100;
+  box-sizing: border-box;
+  display: grid;
+  gap: 10px;
+  width: max-content;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 10px 30px #17243a40, 0 1px 3px #17243a1f;
+  font-size: 14px;
+}
+.ui-popover-arrow {
+  position: absolute;
+  left: var(--arrow-x, 24px);
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  background: var(--surface);
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.ui-popover[data-side="top"] .ui-popover-arrow { bottom: -6px; }
+.ui-popover[data-side="bottom"] .ui-popover-arrow { top: -6px; transform: rotate(225deg); }
+.ui-popover p { margin: 0; }
+.ui-popover-title { font-weight: 650; }
+.ui-popover-error { max-width: 260px; color: var(--error); font-size: 13px; overflow-wrap: anywhere; }
+.ui-popover-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ui-popover-actions button { min-height: 32px; font-size: 13px; }
+dialog.ui-confirm { width: min(92vw, 400px); padding: 20px 22px; border-radius: 12px; box-shadow: 0 18px 50px #17243a55; }
+dialog.ui-confirm h2 { margin: 0 0 8px; font-size: 16px; }
+dialog.ui-confirm p { margin: 0 0 16px; color: var(--muted); overflow-wrap: anywhere; }
+.ui-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }

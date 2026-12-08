@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -83,6 +84,40 @@ func TestAdminLoginProtectsConsoleAndExpires(t *testing.T) {
 	expect(request(http.MethodPost, "/logout", url.Values{"csrf": {"wrong"}}, session, "same-origin"), http.StatusForbidden)
 	logout := url.Values{"csrf": {csrf(confirmation)}}
 	expect(request(http.MethodPost, "/logout", logout, session, "same-origin"), http.StatusSeeOther)
+	expect(request(http.MethodGet, "/api/rules", nil, session, "same-origin"), http.StatusUnauthorized)
+	session = login()
+	expect(request(http.MethodGet, "/api/session", nil, nil, ""), http.StatusUnauthorized)
+	info := request(http.MethodGet, "/api/session", nil, session, "same-origin")
+	expect(info, http.StatusOK)
+	if info.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("session info must not be cached")
+	}
+	var token struct{ CSRF string }
+	if err := json.Unmarshal(info.Body.Bytes(), &token); err != nil || token.CSRF == "" {
+		t.Fatalf("bad session info %q: %v", info.Body.String(), err)
+	}
+	jsonLogout := func(token string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "https://panel.example.test/logout", strings.NewReader(url.Values{"csrf": {token}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Accept", "application/json")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.AddCookie(session)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	failed := jsonLogout("wrong")
+	expect(failed, http.StatusForbidden)
+	if !strings.Contains(failed.Body.String(), `"error"`) {
+		t.Fatalf("CSRF failure must return JSON error, got %q", failed.Body.String())
+	}
+	expect(request(http.MethodGet, "/api/rules", nil, session, "same-origin"), http.StatusNoContent)
+	done := jsonLogout(token.CSRF)
+	expect(done, http.StatusOK)
+	if !strings.Contains(done.Body.String(), `"redirect":"/login"`) {
+		t.Fatalf("unexpected logout body %q", done.Body.String())
+	}
 	expect(request(http.MethodGet, "/api/rules", nil, session, "same-origin"), http.StatusUnauthorized)
 	session = login()
 	now = now.Add(adminSessionLifetime)

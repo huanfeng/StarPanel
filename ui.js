@@ -1,0 +1,674 @@
+// EasyPanel 共享界面脚本：自绘下拉列表、退出气泡确认、EasyUI.confirm。
+// 渐进增强：脚本不可用时，原生 <select> 与 /logout 链接仍可正常工作。
+(() => {
+  "use strict";
+  if (window.EasyUI) return;
+
+  // ---------------------------------------------------------------- 通用
+  const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+  let uid = 0;
+  const nextId = (prefix) => `${prefix}-${++uid}`;
+
+  /** 把 position:fixed 元素放到 left/top，并修正祖先 transform 造成的偏移。 */
+  function placeFixed(element, left, top) {
+    element.style.left = `${left}px`;
+    element.style.top = `${top}px`;
+    const rect = element.getBoundingClientRect();
+    const dx = rect.left - left;
+    const dy = rect.top - top;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+      element.style.left = `${left - dx}px`;
+      element.style.top = `${top - dy}px`;
+    }
+  }
+
+  // ---------------------------------------------------------------- 自绘 Select
+  const proto = HTMLSelectElement.prototype;
+  const protoValue = Object.getOwnPropertyDescriptor(proto, "value");
+  const protoIndex = Object.getOwnPropertyDescriptor(proto, "selectedIndex");
+  const protoDisabled = Object.getOwnPropertyDescriptor(proto, "disabled");
+
+  const instances = new WeakMap();
+  let openInstance = null;
+
+  function optionLabel(option) {
+    return option.label || option.text || "";
+  }
+
+  class SelectUI {
+    constructor(select) {
+      this.select = select;
+      this.id = nextId("ui-select");
+      this.popup = null;
+      this.items = [];
+      this.active = null;
+      this.buffer = "";
+      this.bufferTimer = 0;
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "ui-select-btn";
+      button.setAttribute("role", "combobox");
+      button.setAttribute("aria-haspopup", "listbox");
+      button.setAttribute("aria-expanded", "false");
+      button.setAttribute("aria-controls", `${this.id}-list`);
+      this.value = document.createElement("span");
+      this.value.className = "ui-select-value";
+      const caret = document.createElement("span");
+      caret.className = "ui-select-caret";
+      caret.setAttribute("aria-hidden", "true");
+      button.append(this.value, caret);
+      this.button = button;
+
+      select.classList.add("ui-select-native");
+      select.tabIndex = -1;
+      select.setAttribute("aria-hidden", "true");
+      select.after(button);
+
+      button.addEventListener("click", () => (openInstance === this ? this.close() : this.open()));
+      button.addEventListener("keydown", (event) => this.onKey(event));
+      button.addEventListener("keyup", (event) => {
+        if (event.key === " ") event.preventDefault();
+      });
+      button.addEventListener("focusout", () => this.close());
+      select.addEventListener("focus", () => {
+        if (!button.disabled) button.focus();
+      });
+
+      this.watch();
+      this.install();
+      this.refresh();
+    }
+
+    /** 用实例级属性包装 value / selectedIndex / disabled，使程序化赋值同步到自绘界面。 */
+    install() {
+      const select = this.select;
+      const refresh = () => this.refresh();
+      for (const [name, descriptor] of [["value", protoValue], ["selectedIndex", protoIndex], ["disabled", protoDisabled]]) {
+        Object.defineProperty(select, name, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            return descriptor.get.call(this);
+          },
+          set(next) {
+            descriptor.set.call(this, next);
+            refresh();
+          },
+        });
+      }
+    }
+
+    watch() {
+      this.observer = new MutationObserver(() => this.refresh());
+      this.observer.observe(this.select, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["disabled", "hidden", "selected", "label", "value", "aria-label", "aria-labelledby", "aria-describedby", "title", "required"],
+      });
+    }
+
+    get disabled() {
+      return this.select.matches(":disabled");
+    }
+
+    labelText() {
+      const labels = [];
+      for (const label of this.select.labels ?? []) {
+        const clone = label.cloneNode(true);
+        for (const node of clone.querySelectorAll("select, button, .ui-select-popup, input, textarea")) node.remove();
+        const text = clone.textContent.replace(/\s+/g, " ").trim();
+        if (text) labels.push(text);
+      }
+      return labels.join(" ");
+    }
+
+    refresh() {
+      const { select, button } = this;
+      if (!select.isConnected) {
+        this.close();
+        return;
+      }
+      if (button.previousSibling !== select) select.after(button);
+      const selected = select.options[protoIndex.get.call(select)];
+      const text = selected ? optionLabel(selected) : "";
+      this.value.textContent = text;
+      button.classList.toggle("is-placeholder", !selected || selected.value === "");
+      button.disabled = this.disabled;
+      button.hidden = select.hidden;
+      for (const name of ["aria-describedby", "title"]) {
+        const value = select.getAttribute(name);
+        if (value === null) button.removeAttribute(name);
+        else button.setAttribute(name, value);
+      }
+      const labelledby = select.getAttribute("aria-labelledby");
+      const label = select.getAttribute("aria-label") || this.labelText();
+      if (labelledby) button.setAttribute("aria-labelledby", labelledby);
+      else button.removeAttribute("aria-labelledby");
+      if (label) button.setAttribute("aria-label", label);
+      else button.removeAttribute("aria-label");
+      if (select.required) button.setAttribute("aria-required", "true");
+      else button.removeAttribute("aria-required");
+      if (openInstance === this) {
+        if (button.disabled || button.hidden) this.close();
+        else {
+          this.renderItems();
+          this.position();
+        }
+      }
+    }
+
+    // -------- 弹出层
+    rows() {
+      const rows = [];
+      for (const child of this.select.children) {
+        if (child.tagName === "OPTION") rows.push({ option: child });
+        else if (child.tagName === "OPTGROUP") {
+          rows.push({ group: child.label });
+          for (const option of child.children) {
+            if (option.tagName === "OPTION") rows.push({ option, disabled: child.disabled });
+          }
+        }
+      }
+      return rows;
+    }
+
+    open() {
+      if (this.disabled || this.button.hidden || !this.select.isConnected) return;
+      openInstance?.close();
+      const popup = document.createElement("ul");
+      popup.className = "ui-select-popup";
+      popup.id = `${this.id}-list`;
+      popup.setAttribute("role", "listbox");
+      const name = this.button.getAttribute("aria-label");
+      if (name) popup.setAttribute("aria-label", name);
+      popup.addEventListener("mousedown", (event) => event.preventDefault());
+      this.popup = popup;
+      (this.button.closest("dialog") ?? document.body).append(popup);
+      openInstance = this;
+      this.button.setAttribute("aria-expanded", "true");
+      const selected = this.select.options[protoIndex.get.call(this.select)];
+      this.active = null;
+      this.renderItems(selected);
+      this.position();
+      this.reveal();
+    }
+
+    close() {
+      if (openInstance !== this) return;
+      openInstance = null;
+      this.popup?.remove();
+      this.popup = null;
+      this.items = [];
+      this.active = null;
+      this.button.setAttribute("aria-expanded", "false");
+      this.button.removeAttribute("aria-activedescendant");
+    }
+
+    renderItems(preferred) {
+      const previous = preferred ?? this.active?.option;
+      const selected = this.select.options[protoIndex.get.call(this.select)];
+      const fragment = document.createDocumentFragment();
+      this.items = [];
+      let index = 0;
+      for (const row of this.rows()) {
+        const li = document.createElement("li");
+        if (row.group !== undefined) {
+          li.className = "ui-select-group";
+          li.setAttribute("role", "presentation");
+          li.textContent = row.group;
+          fragment.append(li);
+          continue;
+        }
+        const { option } = row;
+        if (option.hidden) continue;
+        li.className = "ui-select-option";
+        li.id = `${this.id}-o${index++}`;
+        li.setAttribute("role", "option");
+        li.textContent = optionLabel(option);
+        const disabled = option.disabled || row.disabled;
+        if (disabled) li.setAttribute("aria-disabled", "true");
+        li.setAttribute("aria-selected", String(option === selected));
+        const item = { li, option, disabled };
+        li.addEventListener("mousemove", () => {
+          if (!disabled && this.active !== item) this.setActive(item, false);
+        });
+        li.addEventListener("click", () => {
+          if (disabled) return;
+          this.choose(option);
+          this.close();
+        });
+        this.items.push(item);
+        fragment.append(li);
+      }
+      this.popup.replaceChildren(fragment);
+      const enabled = this.items.filter((item) => !item.disabled);
+      const target = this.items.find((item) => item.option === previous && !item.disabled) ?? enabled[0] ?? null;
+      this.active = null;
+      this.setActive(target, false);
+    }
+
+    setActive(item, scroll = true) {
+      this.active?.li.classList.remove("is-active");
+      this.active = item;
+      if (!item) {
+        this.button.removeAttribute("aria-activedescendant");
+        return;
+      }
+      item.li.classList.add("is-active");
+      this.button.setAttribute("aria-activedescendant", item.li.id);
+      if (scroll) this.reveal();
+    }
+
+    reveal() {
+      const { popup, active } = this;
+      if (!popup || !active) return;
+      const top = active.li.offsetTop;
+      const bottom = top + active.li.offsetHeight;
+      if (top < popup.scrollTop) popup.scrollTop = top - 4;
+      else if (bottom > popup.scrollTop + popup.clientHeight) popup.scrollTop = bottom - popup.clientHeight + 4;
+    }
+
+    position() {
+      const { popup, button } = this;
+      if (!popup) return;
+      const rect = button.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth;
+      const vh = window.innerHeight;
+      if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) {
+        this.close();
+        return;
+      }
+      const margin = 8;
+      popup.style.maxHeight = "none";
+      popup.style.minWidth = `${rect.width}px`;
+      popup.style.maxWidth = `${Math.max(rect.width, Math.min(440, vw - margin * 2))}px`;
+      const natural = popup.offsetHeight;
+      const below = vh - rect.bottom - margin - 4;
+      const above = rect.top - margin - 4;
+      const flip = natural > below && above > below;
+      const height = Math.min(natural, Math.max(flip ? above : below, 96), 320);
+      popup.style.maxHeight = `${height}px`;
+      popup.dataset.side = flip ? "top" : "bottom";
+      const width = popup.offsetWidth;
+      const left = clamp(rect.left, margin, Math.max(margin, vw - width - margin));
+      const top = flip ? rect.top - height - 4 : rect.bottom + 4;
+      placeFixed(popup, left, top);
+    }
+
+    choose(option) {
+      if (!option || option.disabled || option.parentElement?.disabled) return;
+      const changed = protoIndex.get.call(this.select) !== option.index;
+      protoIndex.set.call(this.select, option.index);
+      this.refresh();
+      if (changed) {
+        this.select.dispatchEvent(new Event("input", { bubbles: true }));
+        this.select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+
+    enabledOptions() {
+      return [...this.select.options].filter((option) => !option.disabled && !option.hidden && !option.parentElement?.disabled);
+    }
+
+    move(step) {
+      const enabled = this.items.filter((item) => !item.disabled);
+      if (enabled.length === 0) return;
+      const at = enabled.indexOf(this.active);
+      const next = clamp(at < 0 ? 0 : at + step, 0, enabled.length - 1);
+      this.setActive(enabled[next]);
+    }
+
+    typeahead(character) {
+      clearTimeout(this.bufferTimer);
+      this.bufferTimer = setTimeout(() => (this.buffer = ""), 700);
+      this.buffer += character.toLowerCase();
+      const repeated = [...this.buffer].every((c) => c === this.buffer[0]);
+      const needle = repeated ? this.buffer[0] : this.buffer;
+      const open = openInstance === this;
+      const options = open ? this.items.filter((item) => !item.disabled).map((item) => item.option) : this.enabledOptions();
+      if (options.length === 0) return;
+      const current = open ? this.active?.option : this.select.options[protoIndex.get.call(this.select)];
+      const from = options.indexOf(current);
+      const start = repeated ? from + 1 : Math.max(from, 0);
+      for (let i = 0; i < options.length; i++) {
+        const option = options[(start + i) % options.length];
+        if (optionLabel(option).toLowerCase().startsWith(needle)) {
+          if (open) this.setActive(this.items.find((item) => item.option === option));
+          else this.choose(option);
+          return;
+        }
+      }
+    }
+
+    onKey(event) {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const key = event.key;
+      if (openInstance !== this) {
+        if (key === "Enter" || key === " " || key === "ArrowDown" || key === "ArrowUp") {
+          event.preventDefault();
+          this.open();
+        } else if (key.length === 1) {
+          event.preventDefault();
+          this.typeahead(key);
+        }
+        return;
+      }
+      switch (key) {
+        case "ArrowDown": this.move(1); break;
+        case "ArrowUp": this.move(-1); break;
+        case "PageDown": this.move(8); break;
+        case "PageUp": this.move(-8); break;
+        case "Home": this.move(-Infinity); break;
+        case "End": this.move(Infinity); break;
+        case "Enter":
+        case " ":
+          if (key === " " && this.buffer) {
+            this.typeahead(key);
+            break;
+          }
+          if (this.active) this.choose(this.active.option);
+          this.close();
+          break;
+        case "Escape": this.close(); break;
+        case "Tab": this.close(); return;
+        default:
+          if (key.length === 1) this.typeahead(key);
+          return;
+      }
+      event.preventDefault();
+    }
+  }
+
+  function enhance(select) {
+    if (instances.has(select)) {
+      instances.get(select).refresh();
+      return;
+    }
+    if (select.multiple || select.size > 1) return;
+    // cloneNode 带来的残留自绘按钮：先清掉，避免重复。
+    if (select.classList.contains("ui-select-native") && select.nextElementSibling?.classList.contains("ui-select-btn")) {
+      select.nextElementSibling.remove();
+    }
+    instances.set(select, new SelectUI(select));
+  }
+
+  function enhanceWithin(root) {
+    if (root.nodeType !== Node.ELEMENT_NODE) return;
+    if (root.tagName === "SELECT") enhance(root);
+    for (const select of root.querySelectorAll("select")) enhance(select);
+  }
+
+  function releaseWithin(root) {
+    if (root.nodeType !== Node.ELEMENT_NODE) return;
+    const selects = root.tagName === "SELECT" ? [root] : [];
+    selects.push(...root.querySelectorAll("select"));
+    for (const select of selects) {
+      const instance = instances.get(select);
+      if (!instance) continue;
+      instance.close();
+      instance.button.remove();
+    }
+  }
+
+  // 全局监听：外部点击、滚动、缩放、Esc、表单重置。
+  document.addEventListener("pointerdown", (event) => {
+    if (!openInstance) return;
+    const target = event.target;
+    if (openInstance.popup?.contains(target) || openInstance.button.contains(target)) return;
+    openInstance.close();
+  }, true);
+  window.addEventListener("scroll", (event) => {
+    if (!openInstance) return;
+    if (openInstance.popup?.contains(event.target)) return;
+    openInstance.position();
+  }, true);
+  window.addEventListener("resize", () => openInstance?.position());
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (openInstance) {
+      event.preventDefault();
+      event.stopPropagation();
+      openInstance.close();
+    } else if (bubble) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeBubble();
+    }
+  }, true);
+  // 打开着的弹层吃掉 Esc，避免外层 <dialog> 随之关闭。
+  document.addEventListener("cancel", (event) => {
+    if (openInstance || bubble) event.preventDefault();
+  }, true);
+  document.addEventListener("reset", (event) => {
+    const form = event.target;
+    setTimeout(() => {
+      for (const element of form.elements ?? []) instances.get(element)?.refresh();
+    }, 0);
+  });
+  window.addEventListener("pageshow", () => {
+    for (const select of document.querySelectorAll("select")) instances.get(select)?.refresh();
+  });
+
+  // ---------------------------------------------------------------- 退出气泡
+  let bubble = null;
+  let bubbleTrigger = null;
+
+  function positionBubble() {
+    if (!bubble || !bubbleTrigger) return;
+    const rect = bubbleTrigger.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const vh = window.innerHeight;
+    const margin = 8;
+    const gap = 10;
+    bubble.style.maxWidth = `${vw - margin * 2}px`;
+    const width = bubble.offsetWidth;
+    const height = bubble.offsetHeight;
+    const fitsTop = rect.top - height - gap >= margin;
+    const fitsBottom = rect.bottom + height + gap <= vh - margin;
+    const side = fitsTop && (rect.top > vh / 2 || !fitsBottom) ? "top" : "bottom";
+    const left = clamp(rect.left, margin, Math.max(margin, vw - width - margin));
+    const top = clamp(side === "top" ? rect.top - height - gap : rect.bottom + gap, margin, Math.max(margin, vh - height - margin));
+    bubble.dataset.side = side;
+    placeFixed(bubble, left, top);
+    const actualLeft = bubble.getBoundingClientRect().left;
+    const center = rect.left + Math.min(rect.width, 160) / 2;
+    bubble.style.setProperty("--arrow-x", `${clamp(center - actualLeft, 16, Math.max(16, width - 16))}px`);
+  }
+
+  function closeBubble(restoreFocus = true) {
+    if (!bubble) return;
+    const trigger = bubbleTrigger;
+    bubble.remove();
+    bubble = null;
+    bubbleTrigger = null;
+    if (restoreFocus) trigger?.focus();
+  }
+
+  function openLogoutBubble(trigger) {
+    if (bubble) {
+      closeBubble();
+      return;
+    }
+    openInstance?.close();
+    const titleId = nextId("ui-popover-title");
+    const el = document.createElement("div");
+    el.className = "ui-popover";
+    el.setAttribute("role", "alertdialog");
+    el.setAttribute("aria-labelledby", titleId);
+    const arrow = document.createElement("span");
+    arrow.className = "ui-popover-arrow";
+    arrow.setAttribute("aria-hidden", "true");
+    const title = document.createElement("p");
+    title.id = titleId;
+    title.className = "ui-popover-title";
+    title.textContent = "确定退出登录？";
+    const error = document.createElement("p");
+    error.className = "ui-popover-error";
+    error.setAttribute("role", "alert");
+    error.hidden = true;
+    const actions = document.createElement("div");
+    actions.className = "ui-popover-actions";
+    const confirm = document.createElement("button");
+    confirm.type = "button";
+    confirm.className = "danger primary";
+    confirm.textContent = "退出";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "取消";
+    actions.append(confirm, cancel);
+    el.append(arrow, title, error, actions);
+    document.body.append(el);
+    bubble = el;
+    bubbleTrigger = trigger;
+    positionBubble();
+    cancel.focus({ preventScroll: true });
+
+    cancel.addEventListener("click", () => closeBubble());
+    el.addEventListener("focusout", (event) => {
+      const next = event.relatedTarget;
+      if (next && !el.contains(next) && next !== trigger) closeBubble(false);
+    });
+    confirm.addEventListener("click", async () => {
+      confirm.disabled = cancel.disabled = true;
+      error.hidden = true;
+      confirm.textContent = "退出中…";
+      try {
+        await logout();
+      } catch (failure) {
+        if (bubble !== el) return;
+        error.textContent = failure.message || "退出失败，请重试。";
+        error.hidden = false;
+        confirm.textContent = "重试";
+        confirm.disabled = cancel.disabled = false;
+        confirm.focus({ preventScroll: true });
+        positionBubble();
+      }
+    });
+  }
+
+  async function readError(response, fallback) {
+    try {
+      const body = await response.json();
+      if (body && typeof body.error === "string" && body.error) return body.error;
+    } catch {
+      // 非 JSON 响应，使用兜底文案
+    }
+    return fallback;
+  }
+
+  async function logout() {
+    let session;
+    try {
+      session = await fetch("/api/session", { headers: { Accept: "application/json" }, cache: "no-store" });
+    } catch {
+      throw new Error("网络不可用，请稍后重试。");
+    }
+    if (session.status === 401) {
+      location.assign("/login");
+      return;
+    }
+    if (!session.ok) throw new Error(await readError(session, "无法获取会话信息，请稍后重试。"));
+    const { csrf } = await session.json();
+    let response;
+    try {
+      response = await fetch("/logout", {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+        body: "csrf=" + encodeURIComponent(csrf),
+      });
+    } catch {
+      throw new Error("网络不可用，请稍后重试。");
+    }
+    if (!response.ok) throw new Error(await readError(response, "退出失败，请重试。"));
+    let target = "/login";
+    try {
+      const body = await response.json();
+      if (typeof body.redirect === "string" && body.redirect.startsWith("/") && !body.redirect.startsWith("//")) target = body.redirect;
+    } catch {
+      // 保持默认跳转
+    }
+    location.assign(target);
+  }
+
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element ? event.target.closest('a.sidebar-foot[href="/logout"]') : null;
+    if (!link) return;
+    event.preventDefault();
+    openLogoutBubble(link);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!bubble) return;
+    const target = event.target;
+    if (bubble.contains(target) || bubbleTrigger?.contains(target)) return;
+    closeBubble(false);
+  }, true);
+  window.addEventListener("resize", positionBubble);
+  window.addEventListener("scroll", (event) => {
+    if (bubble && !bubble.contains(event.target)) positionBubble();
+  }, true);
+
+  // ---------------------------------------------------------------- EasyUI.confirm
+  /**
+   * 自绘确认对话框，代替 window.confirm。
+   * options: { title, message, confirmText, cancelText, danger }
+   * 返回 Promise<boolean>。
+   */
+  function confirmDialog(options = {}) {
+    return new Promise((resolve) => {
+      const opener = document.activeElement;
+      const dialog = document.createElement("dialog");
+      dialog.className = "ui-confirm";
+      const titleId = nextId("ui-confirm-title");
+      dialog.setAttribute("aria-labelledby", titleId);
+      const form = document.createElement("form");
+      form.method = "dialog";
+      const title = document.createElement("h2");
+      title.id = titleId;
+      title.textContent = options.title || "请确认";
+      form.append(title);
+      if (options.message) {
+        const message = document.createElement("p");
+        message.textContent = options.message;
+        form.append(message);
+      }
+      const actions = document.createElement("div");
+      actions.className = "ui-confirm-actions";
+      const cancel = document.createElement("button");
+      cancel.type = "submit";
+      cancel.value = "cancel";
+      cancel.textContent = options.cancelText || "取消";
+      const accept = document.createElement("button");
+      accept.type = "submit";
+      accept.value = "ok";
+      accept.className = options.danger ? "danger primary" : "primary";
+      accept.textContent = options.confirmText || "确定";
+      actions.append(cancel, accept);
+      form.append(actions);
+      dialog.append(form);
+      dialog.addEventListener("close", () => {
+        const accepted = dialog.returnValue === "ok";
+        dialog.remove();
+        if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+        resolve(accepted);
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+      cancel.focus();
+    });
+  }
+
+  window.EasyUI = Object.freeze({ confirm: confirmDialog });
+
+  // ---------------------------------------------------------------- 启动
+  enhanceWithin(document.documentElement);
+  new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.removedNodes) releaseWithin(node);
+      for (const node of record.addedNodes) enhanceWithin(node);
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true });
+})();
