@@ -548,6 +548,14 @@ func (m *Manager) runObtain(ctx context.Context, req ObtainRequest) (*Issued, er
 				ch <- result{nil, fmt.Errorf("签发异常: %v", r)}
 			}
 		}()
+		// 锁放在协程内：即使调用方因 ctx 取消已经返回，仍在后台收尾的 lego 调用
+		// 也会持有锁，下一次签发必须等它结束，避免并发读写 m.acct 与 HTTP-01 挑战表。
+		m.obtainMu.Lock()
+		defer m.obtainMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			ch <- result{nil, err}
+			return
+		}
 		iss, err := m.obtain(ctx, req)
 		ch <- result{iss, err}
 	}()
