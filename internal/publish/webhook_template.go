@@ -36,6 +36,10 @@ func (v webhookValues) token(name string) (string, bool) {
 		return v.update.Transport, true
 	case "event":
 		return v.update.Event, true
+	case "domain":
+		return v.update.Domain, true
+	case "ip_version":
+		return v.update.IPVersion, true
 	default:
 		return "", false
 	}
@@ -71,7 +75,7 @@ func (v webhookValues) render(template string, mode webhookTemplateMode) string 
 	authorityEnd := len(template)
 	const (
 		authorityStart = len("https://")
-		maxTokenLength = len("rule_name")
+		maxTokenLength = len("ip_version")
 	)
 	if mode == webhookURL && len(template) >= authorityStart {
 		if sep := strings.IndexAny(template[authorityStart:], "/?"); sep >= 0 {

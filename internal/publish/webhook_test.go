@@ -296,3 +296,31 @@ func TestWebhookTimeoutReturnsSanitizedResult(t *testing.T) {
 		t.Fatalf("unexpected timeout result: %+v %v", result, err)
 	}
 }
+
+func TestDDNSWebhookVariablesAndPortlessUpdate(t *testing.T) {
+	var gotPath, gotQuery string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		data, _ := io.ReadAll(r.Body)
+		if string(data) != "{\"host\":\"a.example.com\",\"ip\":\"2001:db8::1\",\"family\":\"ipv6\"}" {
+			t.Errorf("unexpected body %s", data)
+		}
+	}))
+	defer server.Close()
+	webhook := Webhook{
+		URL:  server.URL + "/dns/#{domain}?v=#{ip_version}&ip=#{ip}",
+		Body: "{\"host\":\"#{domain}\",\"ip\":\"#{ip}\",\"family\":\"#{ip_version}\"}", Method: "POST",
+	}
+	update := Update{Event: "ddns_update", Transport: "ddns", Address: "2001:db8::1", Domain: "a.example.com", IPVersion: "ipv6"}
+	if err := sendWebhook(t.Context(), webhook, update, server.Client().Transport); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/dns/a.example.com" || gotQuery != "v=ipv6&ip=2001:db8::1" {
+		t.Fatalf("got %s?%s", gotPath, gotQuery)
+	}
+	// 没有域名时仍要求有效端口。
+	update.Domain = ""
+	if err := sendWebhook(t.Context(), webhook, update, server.Client().Transport); err == nil {
+		t.Fatal("portless non-DDNS update accepted")
+	}
+}

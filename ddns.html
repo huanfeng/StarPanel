@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DDNS · EasyPanel</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="stylesheet" href="/console.css">
+  <script src="/ddns.js" defer></script>
+</head>
+<body>
+  <div class="console-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-copy"><strong>EasyPanel</strong><small>家庭网络面板</small></span></a>
+      <p class="sidebar-label">管理</p>
+      <nav class="side-nav" aria-label="主导航">
+        <a class="nav-link" href="/"><span class="nav-icon rules" aria-hidden="true"></span>穿透规则</a>
+        <a class="nav-link" href="/stun"><span class="nav-icon servers" aria-hidden="true"></span>STUN 服务器</a>
+        <a class="nav-link is-current" href="/ddns" aria-current="page"><span class="nav-icon ddns" aria-hidden="true"></span>DDNS</a>
+        <a class="nav-link" href="/diagnostics"><span class="nav-icon diagnostic" aria-hidden="true"></span>网络诊断</a>
+      </nav>
+      <a class="sidebar-foot" href="/logout">退出登录</a>
+    </aside>
+    <div class="console-main">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>DDNS</strong></div>
+        <p class="live-pill" id="connection-status" role="status">正在连接</p>
+      </header>
+      <main class="content ddns-console">
+        <header class="page-head">
+          <div><h1>DDNS</h1><p>定时获取本机公网 IP，并更新到 Cloudflare 或通过 Webhook 通知其它服务。</p></div>
+          <button id="new-task" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加任务</button>
+        </header>
+        <p id="notice" class="notice" role="status"></p>
+        <section class="panel" aria-labelledby="list-title">
+          <header class="panel-heading">
+            <div class="panel-title"><h2 id="list-title">DDNS 任务</h2><span id="task-count" hidden></span></div>
+          </header>
+          <div class="ddns-list" id="task-list"></div>
+          <div class="empty" id="empty-tasks">
+            <span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+            <h3 id="empty-title">正在加载任务</h3>
+            <p id="empty-description"></p>
+            <button id="empty-action" class="primary" type="button" hidden>添加任务</button>
+          </div>
+          <footer class="panel-footer" id="list-footer" hidden><span id="list-summary"></span><span id="last-sync"></span></footer>
+        </section>
+        <noscript><p class="notice error-text">DDNS 管理需要启用浏览器的 JavaScript。</p></noscript>
+      </main>
+    </div>
+  </div>
+
+  <dialog class="rule-editor" id="task-editor" aria-labelledby="editor-title">
+    <form class="ddns-editor-frame" method="post" id="task-form" novalidate>
+      <header class="drawer-head">
+        <div><p class="drawer-context">DDNS 任务</p><h2 id="editor-title">添加任务</h2></div>
+        <button id="close-editor" class="icon-button" type="button" aria-label="关闭编辑">×</button>
+      </header>
+      <div class="drawer-body edit-body">
+        <div class="editor-section-grid">
+          <section class="form-section" aria-labelledby="basic-title">
+            <h3 id="basic-title">基本信息</h3>
+            <div class="field"><label for="name">任务名称</label><input id="name" name="name" required maxlength="100" autocomplete="off" placeholder="例如 家里 NAS"></div>
+            <div class="field-row">
+              <div class="field">
+                <label for="ip_version">IP 版本</label>
+                <select id="ip_version" name="ip_version">
+                  <option value="ipv4">仅 IPv4（A 记录）</option>
+                  <option value="ipv6">仅 IPv6（AAAA 记录）</option>
+                  <option value="both">IPv4 与 IPv6</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="interval_seconds">检查间隔（秒）</label>
+                <input id="interval_seconds" name="interval_seconds" type="number" min="30" max="86400" step="1" value="300" required>
+              </div>
+            </div>
+            <label class="check"><input type="checkbox" name="enabled" checked>启用任务</label>
+          </section>
+          <section class="form-section" aria-labelledby="domains-title">
+            <h3 id="domains-title">域名</h3>
+            <div class="field">
+              <label for="domains">需要更新的域名</label>
+              <textarea id="domains" name="domains" rows="4" required spellcheck="false" autocapitalize="off" placeholder="每行一个，例如&#10;nas.example.com&#10;home.example.com" aria-describedby="domains-help"></textarea>
+              <p class="help" id="domains-help">每行一个完整域名。</p>
+            </div>
+          </section>
+          <section class="form-section editor-full" aria-labelledby="source-title">
+            <h3 id="source-title">IP 来源</h3>
+            <div class="field source-type-field">
+              <label for="source_type">获取方式</label>
+              <select id="source_type" name="source_type">
+                <option value="interface">读取网卡地址</option>
+                <option value="http">通过 HTTP 查询公网 IP</option>
+                <option value="rule">使用 STUN 规则的公网映射</option>
+              </select>
+            </div>
+            <div class="field" data-source="interface">
+              <label for="source_interface">网卡</label>
+              <select id="source_interface" name="source_interface" aria-describedby="interface-help"></select>
+              <p class="help" id="interface-help"></p>
+            </div>
+            <div class="field" data-source="http">
+              <label for="http_urls">查询地址</label>
+              <textarea id="http_urls" name="http_urls" rows="3" spellcheck="false" autocapitalize="off" placeholder="每行一个，例如&#10;https://api.ipify.org" aria-describedby="http-help"></textarea>
+              <p class="help" id="http-help">每行一个 http(s) 地址，返回内容应为纯文本 IP；按顺序尝试，首个成功即采用。</p>
+            </div>
+            <div class="field" data-source="rule">
+              <label for="source_rule">STUN 规则</label>
+              <select id="source_rule" name="source_rule" aria-describedby="rule-help"></select>
+              <p class="help" id="rule-help"></p>
+            </div>
+          </section>
+          <section class="form-section editor-full" aria-labelledby="provider-title">
+            <h3 id="provider-title">服务商</h3>
+            <div class="field source-type-field">
+              <label for="provider">更新方式</label>
+              <select id="provider" name="provider">
+                <option value="cloudflare">Cloudflare</option>
+                <option value="webhook">自定义 Webhook</option>
+              </select>
+            </div>
+
+            <div class="ddns-provider" data-provider="cloudflare">
+              <div class="field">
+                <label for="cf_api_token">API Token</label>
+                <input id="cf_api_token" name="cf_api_token" type="password" autocomplete="new-password" maxlength="512" placeholder="需要 Zone:DNS:Edit 权限" aria-describedby="cf-token-help">
+                <p class="help" id="cf-token-help">令牌仅在保存时提交，不会再次显示。</p>
+                <label id="cf-clear-token" class="check" hidden><input type="checkbox" name="cf_clear_token">清除已保存的 Token</label>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="cf_zone_id">Zone ID（可选）</label>
+                  <input id="cf_zone_id" name="cf_zone_id" maxlength="64" autocomplete="off" spellcheck="false" placeholder="留空则按域名自动查找">
+                </div>
+                <div class="field">
+                  <label for="cf_ttl">TTL（秒）</label>
+                  <input id="cf_ttl" name="cf_ttl" type="number" min="1" max="86400" step="1" value="1" aria-describedby="cf-ttl-help">
+                  <p class="help" id="cf-ttl-help">1 表示自动。</p>
+                </div>
+              </div>
+              <label class="check"><input type="checkbox" name="cf_proxied">通过 Cloudflare 代理（橙色云朵）</label>
+            </div>
+
+            <div class="ddns-provider webhook-config" data-provider="webhook">
+              <div class="field">
+                <label for="wh_url">请求地址</label>
+                <input id="wh_url" name="wh_url" inputmode="url" maxlength="4096" autocomplete="off" placeholder="https://updates.example.com/api/set?host=#{domain}&amp;ip=#{ip}" aria-describedby="wh-vars-help">
+                <p class="help" id="wh-vars-help">地址、请求体和自定义请求头可使用 <code>#{ip}</code>、<code>#{domain}</code>、<code>#{ip_version}</code>（值为 ipv4 或 ipv6）。每个域名、每种 IP 版本单独发送一次请求。</p>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="wh_method">请求方式</label>
+                  <select id="wh_method" name="wh_method">
+                    <option value="POST">POST</option><option value="GET">GET</option><option value="PUT">PUT</option>
+                    <option value="PATCH">PATCH</option><option value="DELETE">DELETE</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="wh_timeout_seconds">单次超时（秒）</label>
+                  <input id="wh_timeout_seconds" name="wh_timeout_seconds" type="number" min="1" max="60" step="1" value="8">
+                </div>
+              </div>
+              <div class="field" id="wh-body-field">
+                <label for="wh_body">请求体</label>
+                <textarea id="wh_body" name="wh_body" rows="4" spellcheck="false" placeholder='{&quot;domain&quot;:&quot;#{domain}&quot;,&quot;ip&quot;:&quot;#{ip}&quot;}'></textarea>
+              </div>
+              <div class="field">
+                <label for="wh_bearer_token">Bearer Token</label>
+                <input id="wh_bearer_token" name="wh_bearer_token" type="password" autocomplete="new-password" maxlength="2055" placeholder="可选">
+                <label id="wh-clear-token" class="check" hidden><input type="checkbox" name="wh_clear_token">清除已保存的 Token</label>
+              </div>
+              <div class="field">
+                <label for="wh_headers">自定义请求头</label>
+                <textarea id="wh_headers" name="wh_headers" rows="2" spellcheck="false" placeholder="每行一个，例如 Content-Type: application/json"></textarea>
+                <p class="help" id="wh-header-status">新输入会替换已保存的请求头。</p>
+                <label id="wh-clear-headers" class="check" hidden><input type="checkbox" name="wh_clear_headers">清除已保存的请求头</label>
+              </div>
+              <div class="field-row">
+                <div class="field"><label for="wh_retries">失败后重试次数</label><input id="wh_retries" name="wh_retries" type="number" min="0" max="5" step="1" value="0"></div>
+                <div class="field"><label for="wh_retry_interval_seconds">重试间隔（秒）</label><input id="wh_retry_interval_seconds" name="wh_retry_interval_seconds" type="number" min="1" max="300" step="1" value="5"></div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="wh_retry_strategy">重试策略</label>
+                  <select id="wh_retry_strategy" name="wh_retry_strategy"><option value="fixed">固定间隔</option><option value="exponential">指数退避</option></select>
+                </div>
+                <div class="field">
+                  <label for="wh_success_statuses">成功状态码</label>
+                  <input id="wh_success_statuses" name="wh_success_statuses" maxlength="120" placeholder="默认 2xx，例如 200,204" aria-describedby="wh-status-help">
+                </div>
+              </div>
+              <p class="help" id="wh-status-help">状态码用逗号分隔，可写状态码组，例如 <code>200,204</code> 或 <code>2xx</code>。</p>
+              <div class="field">
+                <label for="wh_success_contains">成功响应关键字</label>
+                <input id="wh_success_contains" name="wh_success_contains" maxlength="1024" placeholder="例如 success">
+                <p class="help">填写后，响应体须包含该字符串（区分大小写）才算成功。</p>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <footer class="drawer-footer">
+        <p id="form-error" class="error-text" role="alert"></p>
+        <button id="cancel-editor" type="button">取消</button>
+        <button id="save-task" class="primary" type="submit" disabled>保存任务</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="drawer" id="log-dialog" aria-labelledby="log-title">
+    <div class="drawer-frame">
+      <header class="drawer-head">
+        <div><p class="drawer-context">运行日志</p><h2 id="log-title" tabindex="-1"></h2></div>
+        <button id="close-logs" class="icon-button" type="button" aria-label="关闭日志">×</button>
+      </header>
+      <div class="drawer-body">
+        <section class="rule-logs" aria-label="任务运行日志">
+          <div class="logs-toolbar">
+            <label class="field"><span>级别</span><select id="log-level">
+              <option value="all">全部级别</option><option value="info">信息</option>
+              <option value="success">成功</option><option value="warn">警告</option><option value="error">错误</option>
+            </select></label>
+            <label class="field"><span>搜索日志</span><input id="log-search" type="search" placeholder="例如超时或域名" autocomplete="off"></label>
+            <button id="reload-logs" type="button">刷新</button>
+          </div>
+          <p class="help log-status" id="log-status" role="status"></p>
+          <ol class="rule-log-list" id="log-history"></ol>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="confirmation" id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <form method="dialog">
+      <h2 id="delete-title">删除任务</h2>
+      <p id="delete-description"></p>
+      <div class="drawer-footer">
+        <button value="cancel" autofocus>取消</button>
+        <button class="danger primary" value="delete">删除任务</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

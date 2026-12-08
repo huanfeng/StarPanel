@@ -245,7 +245,7 @@ func deliverWebhook(ctx context.Context, webhook Webhook, update Update, observe
 	}
 	result := WebhookResult{Method: webhook.Method}
 	address, err := netip.ParseAddr(update.Address)
-	if err != nil || address.Zone() != "" || update.Port == 0 {
+	if err != nil || address.Zone() != "" || (update.Port == 0 && update.Domain == "") {
 		return failWebhook(result, errors.New("Webhook 没有有效的映射地址或端口"))
 	}
 	values := webhookValues{endpoint: netip.AddrPortFrom(address, update.Port), update: update}

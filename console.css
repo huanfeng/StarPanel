@@ -460,3 +460,35 @@ dialog::backdrop { background: #12213a66; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
+
+/* DDNS 页面 */
+.nav-icon.ddns { border: 1.5px solid currentColor; border-radius: 50%; }
+.nav-icon.ddns::before { content: ""; position: absolute; inset: 4px -1.5px; border-block: 1px solid currentColor; }
+.nav-icon.ddns::after { content: ""; position: absolute; top: -1.5px; bottom: -1.5px; left: 5.25px; width: 1px; background: currentColor; }
+.ddns-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 14px; padding: 9px 18px 18px; }
+.ddns-list:empty { display: none; }
+.ddns-card { display: grid; align-content: start; gap: 12px; min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.ddns-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.ddns-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.ddns-name { font-size: 15px; overflow-wrap: anywhere; }
+.ddns-facts { display: grid; gap: 6px; }
+.ddns-fact { display: grid; grid-template-columns: minmax(70px, .25fr) minmax(0, 1fr); gap: 4px 10px; }
+.ddns-fact dt { color: var(--muted); font-size: 13px; }
+.ddns-fact dd { min-width: 0; overflow-wrap: anywhere; }
+.ddns-domain { display: inline-block; margin: 0 4px 4px 0; padding: 0 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); font: 12px/1.7 var(--mono); }
+.ddns-record-box { min-width: 0; }
+.ddns-record-box summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+.ddns-records { list-style: none; display: grid; gap: 6px; margin: 8px 0 0; padding: 0; }
+.ddns-records li { min-width: 0; display: grid; gap: 3px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; overflow-wrap: anywhere; }
+.ddns-records p { margin: 0; }
+.ddns-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.ddns-actions button { min-height: 32px; font-size: 13px; }
+.ddns-actions .danger { margin-left: auto; }
+.ddns-editor-frame { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+.ddns-provider { display: grid; gap: 12px; }
+.source-type-field { max-width: 320px; }
+@media (max-width: 530px) {
+  .side-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ddns-list { padding-inline: 12px; }
+  .ddns-fact { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}

@@ -32,12 +32,15 @@ type Record struct {
 // Update keeps the DNS value and port-dependent redirect together. An HTTPS
 // update comes only from an external probe; a STUN update reports UDP telemetry.
 type Update struct {
-	RuleID    string    `json:"rule_id,omitempty"`
-	RuleName  string    `json:"rule_name,omitempty"`
-	Event     string    `json:"event"`
-	Transport string    `json:"transport"`
-	Address   string    `json:"address"`
-	Port      uint16    `json:"port"`
+	RuleID    string `json:"rule_id,omitempty"`
+	RuleName  string `json:"rule_name,omitempty"`
+	Event     string `json:"event"`
+	Transport string `json:"transport"`
+	Address   string `json:"address"`
+	Port      uint16 `json:"port"`
+	// Domain and IPVersion are set by DDNS deliveries, which have no port.
+	Domain    string    `json:"domain,omitempty"`
+	IPVersion string    `json:"ip_version,omitempty"`
 	DNS       *Record   `json:"dns,omitempty"`
 	URL       string    `json:"https_url,omitempty"`
 	Checked   time.Time `json:"checked_at"`
