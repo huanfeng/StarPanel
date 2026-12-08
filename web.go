@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"easypanel/internal/acme"
 	"easypanel/internal/ddns"
 	"easypanel/internal/proxy"
 	"easypanel/internal/publish"
@@ -138,6 +139,7 @@ type webApp struct {
 	rules        *rules.Manager
 	ddns         *ddns.Manager
 	proxy        *proxy.Manager
+	acme         *acme.Manager
 	stunSettings *stunconfig.Store
 	inheritedTCP *tcpmap.Mapper
 	stunApplyMu  sync.Mutex
@@ -441,6 +443,9 @@ func (a *webApp) routes() http.Handler {
 	}
 	if a.features != nil || a.proxy != nil {
 		a.proxyRoutes(mux)
+	}
+	if a.features != nil || a.acme != nil {
+		a.acmeRoutes(mux)
 	}
 	var browser http.Handler = mux
 	if a.adminAuth != nil {

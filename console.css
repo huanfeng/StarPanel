@@ -657,6 +657,10 @@ dialog.ui-confirm p { margin: 0 0 16px; color: var(--muted); overflow-wrap: anyw
 html[data-feature-off] main.content > :not(.page-head):not(.feature-bar):not(.feature-off-state) { display: none !important; }
 html[data-feature-off] main.content > .page-head button { display: none; }
 html[data-feature-off] .live-pill { display: none; }
+[data-feature-section][data-feature-off] > :not(.feature-bar):not(.feature-off-state) { display: none !important; }
+[data-feature-section] > .feature-bar { margin-top: 18px; }
+.acme-certs-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.acme-token-clear { margin-top: 6px; }
 .nav-state { flex: none; margin-left: auto; }
 .nav-state.is-on { width: 7px; height: 7px; border-radius: 50%; background: #5fd0a0; }
 .nav-state.is-off { padding: 0 6px; border: 1px solid #4a5f85; border-radius: 999px; font-size: 11px; line-height: 17px; font-weight: 550; color: #9fb0cc; }

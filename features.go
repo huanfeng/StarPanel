@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"easypanel/internal/acme"
 	"easypanel/internal/ddns"
 	"easypanel/internal/proxy"
 	"easypanel/internal/rules"
@@ -260,13 +261,19 @@ func (a *webApp) registerFeatures(ctx context.Context, ruleOpts rules.Options, b
 		return func() { swap(func() { a.ddns = nil }); m.Close() }, nil
 	})
 	a.features.Register(featureProxy, func() (func(), error) {
-		m, err := proxy.Open(ctx, proxy.Options{Path: base + ".proxy.json"})
+		m, err := proxy.Open(ctx, proxy.Options{Path: base + ".proxy.json", Certs: acmeCerts{a}, ACMEChallenge: a.acmeChallenge})
 		if err != nil {
 			return nil, fmt.Errorf("load proxy: %w", err)
 		}
 		swap(func() { a.proxy = m })
 		return func() { swap(func() { a.proxy = nil }); m.Close() }, nil
 	})
-	// ACME 在 acme 包完成后接入。
-	a.features.Register(featureACME, func() (func(), error) { return func() {}, nil })
+	a.features.Register(featureACME, func() (func(), error) {
+		m, err := acme.Open(ctx, acme.Options{Dir: base + ".acme", ConfigPath: base + ".acme.json"})
+		if err != nil {
+			return nil, fmt.Errorf("load acme: %w", err)
+		}
+		swap(func() { a.acme = m })
+		return func() { swap(func() { a.acme = nil }); m.Close() }, nil
+	})
 }

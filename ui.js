@@ -662,18 +662,20 @@
   }
 
   // ---------------------------------------------------------------- 功能开关
-  // 数据来自 /api/features。页面 <body data-feature="rules|ddns|proxy"> 时注入开关条；
-  // 所有页面的侧边栏导航按开关状态加标记。功能关闭时设置 html[data-feature-off]，
-  // 由 CSS 隐藏主内容，并暴露 EasyUI.featureOff / EasyUI.ready 供页面脚本停止轮询。
+  // 数据来自 /api/features。页面 <body data-feature="rules|ddns|proxy"> 时在 main.content 注入开关条；
+  // 页面内的 <section data-feature-section="acme"> 区块会在区块顶部注入各自的小开关条，
+  // 关闭时只隐藏该区块的内容（不影响整页）。所有页面的侧边栏导航按开关状态加标记。
+  // 整页关闭时设置 html[data-feature-off]，区块关闭时设置 section[data-feature-off]，
+  // 由 CSS 隐藏内容，并暴露 EasyUI.featureOff / EasyUI.isFeatureOff(name) / EasyUI.ready 供页面脚本停止轮询。
   const FEATURE_LINKS = { "/": "rules", "/ddns": "ddns", "/proxy": "proxy" };
   const pageFeature = document.body?.dataset.feature || "";
   let features = null;
   let featuresCsrf = "";
-  let forcedOff = false; // 页面脚本从 API 的 disabled:true 得知功能已关闭
-  let featureBar = null;
+  const forcedOff = new Set(); // 页面脚本从 API 的 disabled:true 得知已关闭的功能
+  const featureBars = new Map(); // 功能名 -> 开关条
 
   const featureEntry = (name) => features?.find((item) => item.name === name) || null;
-  const isFeatureOff = () => forcedOff || (pageFeature !== "" && featureEntry(pageFeature)?.enabled === false);
+  const isFeatureOff = (name = pageFeature) => forcedOff.has(name) || (name !== "" && featureEntry(name)?.enabled === false);
 
   function renderNav() {
     if (!features) return;
@@ -681,7 +683,7 @@
       const name = FEATURE_LINKS[new URL(link.href, location.href).pathname];
       const entry = name && featureEntry(name);
       if (!entry) continue;
-      const off = !entry.enabled || (name === pageFeature && forcedOff);
+      const off = !entry.enabled || (name === pageFeature && forcedOff.has(name));
       link.classList.toggle("is-feature-off", off);
       let mark = link.querySelector(".nav-state");
       if (!mark) {
@@ -696,16 +698,16 @@
     }
   }
 
-  function buildFeatureBar() {
+  function buildFeatureBar(name) {
     const bar = document.createElement("section");
     bar.className = "feature-bar";
     bar.setAttribute("aria-label", "功能开关");
     const copy = document.createElement("div");
     copy.className = "feature-bar-copy";
-    const name = document.createElement("strong");
+    const title = document.createElement("strong");
     const stateText = document.createElement("span");
     stateText.className = "feature-bar-state";
-    copy.append(name, stateText);
+    copy.append(title, stateText);
     const error = document.createElement("p");
     error.className = "feature-bar-error";
     error.setAttribute("role", "alert");
@@ -714,33 +716,33 @@
     sw.type = "button";
     sw.className = "feature-switch";
     sw.setAttribute("role", "switch");
-    sw.addEventListener("click", () => toggleFeature(!(featureEntry(pageFeature)?.enabled && !forcedOff)));
+    sw.addEventListener("click", () => toggleFeature(name, !(featureEntry(name)?.enabled && !forcedOff.has(name))));
     bar.append(copy, error, sw);
-    bar.parts = { name, stateText, error, sw };
+    bar.parts = { name: title, stateText, error, sw };
     return bar;
   }
 
-  function renderFeaturePage() {
-    const main = document.querySelector("main.content");
-    const entry = featureEntry(pageFeature);
-    if (!main || !pageFeature || !entry) return;
-    const off = isFeatureOff();
-    document.documentElement.toggleAttribute("data-feature-off", off);
-    if (!featureBar) {
-      featureBar = buildFeatureBar();
-      const head = main.querySelector(":scope > .page-head");
-      if (head) head.after(featureBar);
-      else main.prepend(featureBar);
+  /** 渲染某个功能的开关条与关闭空态。host 为承载容器（main.content 或功能区块）。 */
+  function renderFeatureBlock(host, name, placeBar) {
+    const entry = featureEntry(name);
+    if (!host || !entry) return;
+    const off = isFeatureOff(name);
+    host.toggleAttribute("data-feature-off", off);
+    let bar = featureBars.get(name);
+    if (!bar) {
+      bar = buildFeatureBar(name);
+      featureBars.set(name, bar);
+      placeBar(bar);
     }
-    const { name, stateText, sw } = featureBar.parts;
-    name.textContent = entry.label;
+    const { name: title, stateText, sw } = bar.parts;
+    title.textContent = entry.label;
     stateText.textContent = off ? "已关闭 · 不占用资源" : "已开启";
-    featureBar.dataset.state = off ? "off" : "on";
+    bar.dataset.state = off ? "off" : "on";
     sw.setAttribute("aria-checked", String(!off));
     sw.setAttribute("aria-label", `${off ? "打开" : "关闭"}${entry.label}`);
     sw.title = off ? "打开此功能" : "关闭此功能";
 
-    let empty = main.querySelector(":scope > .feature-off-state");
+    let empty = host.querySelector(":scope > .feature-off-state");
     if (off && !empty) {
       empty = document.createElement("div");
       empty.className = "feature-off-state";
@@ -748,17 +750,17 @@
       mark.className = "empty-mark";
       mark.setAttribute("aria-hidden", "true");
       mark.innerHTML = "<i></i><i></i><i></i>";
-      const title = document.createElement("h3");
-      title.textContent = `${entry.label}当前已关闭`;
+      const heading = document.createElement("h3");
+      heading.textContent = `${entry.label}当前已关闭`;
       const text = document.createElement("p");
       text.textContent = "此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。";
       const open = document.createElement("button");
       open.type = "button";
       open.className = "primary";
       open.textContent = "打开";
-      open.addEventListener("click", () => toggleFeature(true));
-      empty.append(mark, title, text, open);
-      featureBar.after(empty);
+      open.addEventListener("click", () => toggleFeature(name, true));
+      empty.append(mark, heading, text, open);
+      bar.after(empty);
     } else if (!off && empty) {
       empty.remove();
     }
@@ -766,22 +768,34 @@
 
   function renderFeatures() {
     renderNav();
-    renderFeaturePage();
+    const main = document.querySelector("main.content");
+    if (main && pageFeature && featureEntry(pageFeature)) {
+      renderFeatureBlock(main, pageFeature, (bar) => {
+        const head = main.querySelector(":scope > .page-head");
+        if (head) head.after(bar);
+        else main.prepend(bar);
+      });
+      document.documentElement.toggleAttribute("data-feature-off", isFeatureOff(pageFeature));
+    }
+    for (const section of document.querySelectorAll("[data-feature-section]")) {
+      renderFeatureBlock(section, section.dataset.featureSection, (bar) => section.prepend(bar));
+    }
   }
 
-  let featureBusy = false;
-  async function toggleFeature(enabled) {
-    if (featureBusy || !featureBar) return;
-    featureBusy = true;
-    const { error, sw } = featureBar.parts;
-    const extra = document.querySelector(".feature-off-state button");
+  const featureBusy = new Set();
+  async function toggleFeature(name, enabled) {
+    const bar = featureBars.get(name);
+    if (featureBusy.has(name) || !bar) return;
+    featureBusy.add(name);
+    const { error, sw } = bar.parts;
+    const extra = bar.nextElementSibling?.classList.contains("feature-off-state") ? bar.nextElementSibling.querySelector("button") : null;
     sw.disabled = true;
     if (extra) extra.disabled = true;
     error.hidden = true;
     try {
       let response;
       try {
-        response = await fetch(`/api/features/${encodeURIComponent(pageFeature)}`, {
+        response = await fetch(`/api/features/${encodeURIComponent(name)}`, {
           method: "PUT",
           headers: { Accept: "application/json", "Content-Type": "application/json", "X-CSRF-Token": featuresCsrf },
           body: JSON.stringify({ enabled }),
@@ -800,7 +814,7 @@
       error.hidden = false;
       sw.disabled = false;
       if (extra) extra.disabled = false;
-      featureBusy = false;
+      featureBusy.delete(name);
     }
   }
 
@@ -819,10 +833,10 @@
     }
   }
 
-  /** 页面脚本在 API 返回 disabled:true 时调用，保证与开关条状态一致。 */
-  function markFeatureOff() {
-    if (forcedOff) return;
-    forcedOff = true;
+  /** 页面脚本在 API 返回 disabled:true 时调用（默认当前页面功能），保证与开关条状态一致。 */
+  function markFeatureOff(name = pageFeature) {
+    if (!name || forcedOff.has(name)) return;
+    forcedOff.add(name);
     renderFeatures();
   }
 
@@ -831,7 +845,8 @@
   window.EasyUI = Object.freeze({
     confirm: confirmDialog,
     ready: featuresReady,
-    get featureOff() { return isFeatureOff(); },
+    get featureOff() { return isFeatureOff(pageFeature); },
+    isFeatureOff,
     markFeatureOff,
   });
 
