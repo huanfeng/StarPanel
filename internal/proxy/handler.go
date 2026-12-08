@@ -168,7 +168,6 @@ func (m *Manager) checkBasicAuth(w http.ResponseWriter, r *http.Request, site *r
 	if ok {
 		switch site.auth.check(user, pass, m.authSem) {
 		case authOK:
-			m.limiter.success(key)
 			return true
 		case authBusy:
 			w.Header().Set("Retry-After", "1")

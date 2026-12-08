@@ -12,6 +12,9 @@ const (
 	authLockDuration  = 5 * time.Minute
 	authMaxEntries    = 4096
 	authMaxConcurrent = 4
+	// 状态表被锁定项占满、无法再记录新来源时，这类来源共享的失败预算（每个窗口）。
+	// 用尽后对"无法记录的来源"一律拒绝，避免分布式猜测在表满时绕过限速。
+	authOverflowBudget = 20
 )
 
 type limitEntry struct {
@@ -23,7 +26,9 @@ type limitEntry struct {
 
 // authLimiter 按客户端（IPv6 按 /64 归并）限制 Basic 认证失败次数。
 // 状态表有固定上限：满时先惰性清理过期项，再淘汰最旧的未锁定项；
-// 若全是锁定项则丢弃新项，绝不整表清空，锁定记录不会被大量来源冲掉。
+// 若全是锁定项则不登记新项（绝不整表清空，锁定记录不会被大量来源冲掉），
+// 并让这类来源共享一个失败预算，用尽后一律拒绝。
+// 认证成功不会清除失败计数：否则持有任一合法凭据的攻击者可以靠穿插成功登录无限重置自己的计数。
 type authLimiter struct {
 	now       func() time.Time
 	threshold int
@@ -33,6 +38,9 @@ type authLimiter struct {
 
 	mu      sync.Mutex
 	entries map[string]*limitEntry
+
+	overflowFails int
+	overflowStart time.Time
 }
 
 func newAuthLimiter(now func() time.Time) *authLimiter {
@@ -61,6 +69,10 @@ func (l *authLimiter) blocked(key string) (time.Duration, bool) {
 	defer l.mu.Unlock()
 	e := l.entries[key]
 	if e == nil {
+		// 表已满且共享预算用尽：无法记录的来源在窗口内一律视为锁定（fail-closed）。
+		if len(l.entries) >= l.max && l.overflowFails >= authOverflowBudget && now.Sub(l.overflowStart) < l.window {
+			return l.window - now.Sub(l.overflowStart), true
+		}
 		return 0, false
 	}
 	if now.Before(e.lockedUntil) {
@@ -79,6 +91,7 @@ func (l *authLimiter) fail(key string) {
 	e := l.entries[key]
 	if e == nil {
 		if len(l.entries) >= l.max && !l.makeRoom(now) {
+			l.noteOverflow(now)
 			return
 		}
 		e = &limitEntry{windowStart: now}
@@ -97,10 +110,12 @@ func (l *authLimiter) fail(key string) {
 	}
 }
 
-func (l *authLimiter) success(key string) {
-	l.mu.Lock()
-	delete(l.entries, key)
-	l.mu.Unlock()
+// noteOverflow 记录一次"无法登记来源"的失败，供 blocked 判定共享预算是否用尽。
+func (l *authLimiter) noteOverflow(now time.Time) {
+	if now.Sub(l.overflowStart) >= l.window {
+		l.overflowFails, l.overflowStart = 0, now
+	}
+	l.overflowFails++
 }
 
 // makeRoom 在表满时腾出一个位置；无法腾出（全部处于锁定期）返回 false。

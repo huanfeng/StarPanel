@@ -96,7 +96,8 @@ func TestLockoutNotBypassedByCacheHit(t *testing.T) {
 	}
 }
 
-func TestSuccessResetsFailureCount(t *testing.T) {
+// 成功登录不能清零失败计数：否则持有任一合法凭据的攻击者可穿插成功登录无限猜测。
+func TestSuccessDoesNotResetFailureCount(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
 	_, base := authEnv(t, clock)
 	for range authFailThreshold - 1 {
@@ -105,10 +106,42 @@ func TestSuccessResetsFailureCount(t *testing.T) {
 	if c := attempt(t, base, "alice", "hunter2").StatusCode; c != 200 {
 		t.Fatal(c)
 	}
-	for range authFailThreshold - 1 {
-		if c := attempt(t, base, "alice", "bad").StatusCode; c != 401 {
-			t.Fatalf("成功后应清零: %d", c)
+	attempt(t, base, "alice", "bad") // 第 5 次失败仍应触发锁定
+	if c := attempt(t, base, "alice", "bad").StatusCode; c != 429 {
+		t.Fatalf("成功登录不应清零失败计数，期望 429，得到 %d", c)
+	}
+}
+
+// 表被锁定项占满后，无法登记的新来源共享失败预算，用尽即 fail-closed。
+func TestLimiterOverflowFailsClosed(t *testing.T) {
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	l := newAuthLimiter(clock.now)
+	l.max = 4
+	for i := range 4 {
+		for range authFailThreshold {
+			l.fail(fmt.Sprint("lock", i))
 		}
+	}
+	if _, blocked := l.blocked("newcomer-0"); blocked {
+		t.Fatal("预算未用尽前不应拦截")
+	}
+	for i := range authOverflowBudget {
+		l.fail(fmt.Sprint("newcomer-", i))
+	}
+	if len(l.entries) != 4 {
+		t.Fatalf("不应登记新来源: %d", len(l.entries))
+	}
+	if _, blocked := l.blocked("never-seen"); !blocked {
+		t.Fatal("预算用尽后，无法登记的新来源应被拒绝")
+	}
+	for i := range 4 {
+		if _, ok := l.blocked(fmt.Sprint("lock", i)); !ok {
+			t.Fatalf("lock%d 丢失", i)
+		}
+	}
+	clock.add(authLockDuration + authFailWindow + time.Second)
+	if _, blocked := l.blocked("never-seen"); blocked {
+		t.Fatal("窗口与锁定期过后应恢复")
 	}
 }
 
