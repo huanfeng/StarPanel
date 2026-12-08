@@ -638,3 +638,38 @@ dialog.ui-confirm p { margin: 0 0 16px; color: var(--muted); overflow-wrap: anyw
 .proxy-log-panel[hidden] { display: none; }
 @media (max-width: 700px) { .proxy-settings-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 530px) { .proxy-settings { padding-inline: 12px; } .proxy-log-panel { padding-inline: 12px; } }
+
+/* ---------- 功能开关条 / 关闭态 / 导航标记 ---------- */
+.feature-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 18px; padding: 10px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.feature-bar-copy { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.feature-bar-state { color: var(--good); font-size: 13px; font-weight: 550; }
+.feature-bar[data-state="off"] .feature-bar-state { color: var(--muted); }
+.feature-bar-error { order: 3; flex: 1 0 100%; margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--error-bg); color: var(--error); font-size: 13px; overflow-wrap: anywhere; }
+.feature-switch { position: relative; flex: none; width: 46px; min-height: 28px; padding: 0; border: 0; border-radius: 999px; background: #64748b; transition: background .15s; }
+.feature-switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; }
+.feature-switch[aria-checked="true"] { background: var(--accent); }
+.feature-switch[aria-checked="true"]::after { left: 22px; }
+.feature-switch:disabled { opacity: .55; cursor: progress; }
+.feature-off-state { display: grid; justify-items: center; gap: 8px; padding: 40px 16px; text-align: center; background: var(--surface); border: 1px dashed var(--line); border-radius: 12px; }
+.feature-off-state h3 { font-size: 16px; margin-top: 4px; }
+.feature-off-state p { max-width: 460px; font-size: 13px; color: var(--muted); }
+.feature-off-state button { margin-top: 7px; }
+html[data-feature-off] main.content > :not(.page-head):not(.feature-bar):not(.feature-off-state) { display: none !important; }
+html[data-feature-off] main.content > .page-head button { display: none; }
+html[data-feature-off] .live-pill { display: none; }
+.nav-state { flex: none; margin-left: auto; }
+.nav-state.is-on { width: 7px; height: 7px; border-radius: 50%; background: #5fd0a0; }
+.nav-state.is-off { padding: 0 6px; border: 1px solid #4a5f85; border-radius: 999px; font-size: 11px; line-height: 17px; font-weight: 550; color: #9fb0cc; }
+.nav-link.is-feature-off:not(.is-current) { opacity: .62; }
+.nav-link.is-feature-off:hover { opacity: 1; }
+@media (max-width: 530px) {
+  .nav-state { margin-left: 2px; }
+  .feature-bar { padding-inline: 12px; }
+  .feature-off-state { padding-block: 28px; }
+}
+@media (prefers-color-scheme: dark) {
+  .feature-off-state { border-color: #455981; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .feature-switch, .feature-switch::after { transition: none; }
+}

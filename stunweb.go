@@ -74,12 +74,12 @@ func (a *webApp) applySTUNSettings(before, after stunconfig.Snapshot) {
 		a.inheritedTCP.SetServers(a.stunSettings.Servers("tcp"))
 		a.stunApplyMu.Unlock()
 	}
-	if a.rules != nil {
+	if m := a.rulesM(); m != nil {
 		if !slices.Equal(before.EffectiveTCPServers, after.EffectiveTCPServers) {
-			a.rules.RefreshDefaultServers("tcp")
+			m.RefreshDefaultServers("tcp")
 		}
 		if !slices.Equal(before.EffectiveUDPServers, after.EffectiveUDPServers) {
-			a.rules.RefreshDefaultServers("udp")
+			m.RefreshDefaultServers("udp")
 		}
 	}
 }

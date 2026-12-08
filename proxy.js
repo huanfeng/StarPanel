@@ -120,8 +120,26 @@ function sctl(name) {
   return settingsForm.elements.namedItem(name);
 }
 
+/* ---------- 「总开关」(settings.enabled)：与顶部功能开关重复 ----------
+ * 后端移除 settings.enabled 后：删除本块、proxy.html 里 name="enabled" 的复选框，
+ * 并删掉 fillSettings / settingsFromForm / renderListeners 中对下列函数的调用。 */
+function fillMasterSwitch(value) {
+  const box = sctl("enabled");
+  if (box) box.checked = Boolean(value.enabled);
+}
+
+function masterSwitchPayload() {
+  const box = sctl("enabled");
+  // 页面上没有该复选框时沿用已加载的值，避免保存时把后端字段意外改写。
+  return { enabled: box ? box.checked : Boolean(settings?.enabled) };
+}
+
+function listenersEmptyText() {
+  return status.enabled ? "暂无监听。" : "Web 反代未启用，没有监听。";
+}
+
 function fillSettings(value) {
-  sctl("enabled").checked = Boolean(value.enabled);
+  fillMasterSwitch(value);
   sctl("http_listen").value = value.http_listen ?? "";
   sctl("https_listen").value = value.https_listen ?? "";
   sctl("listen_ipv6").checked = Boolean(value.listen_ipv6);
@@ -142,7 +160,7 @@ function settingsFromForm() {
   }
   if (Boolean(cert) !== Boolean(key)) throw new Error("默认证书与私钥文件需同时填写，或同时留空。");
   return {
-    enabled: sctl("enabled").checked,
+    ...masterSwitchPayload(),
     http_listen: httpListen,
     https_listen: httpsListen,
     listen_ipv6: sctl("listen_ipv6").checked,
@@ -156,7 +174,7 @@ function renderListeners() {
   const items = status.listeners ?? [];
   whenChanged(byID("listeners"), items, (node) => {
     if (items.length === 0) {
-      const li = element("li", null, status.enabled ? "暂无监听。" : "Web 反代未启用，没有监听。");
+      const li = element("li", null, listenersEmptyText());
       node.replaceChildren(li);
       return;
     }
@@ -387,6 +405,10 @@ async function refresh() {
   try {
     const data = await request("/api/proxy");
     if (current !== readVersion) return;
+    if (data?.disabled === true) {
+      window.EasyUI?.markFeatureOff();
+      return;
+    }
     if (!data || typeof data.csrf !== "string" || !data.csrf || !Array.isArray(data.sites) || !data.settings) {
       throw new Error("管理服务没有返回反代配置。");
     }
@@ -409,6 +431,7 @@ async function refresh() {
 async function poll() {
   if (!document.hidden) {
     await refresh();
+    if (window.EasyUI?.featureOff) return;
     refreshLogs();
   }
   setTimeout(poll, POLL_MS);
@@ -750,4 +773,7 @@ byID("empty-action").addEventListener("click", (event) => {
   else showEditor(null, event.currentTarget);
 });
 
-poll();
+// 先等功能开关状态：功能关闭时不启动轮询（ui.js 不可用时直接启动）。
+(window.EasyUI?.ready ?? Promise.resolve()).then(() => {
+  if (!window.EasyUI?.featureOff) poll();
+});

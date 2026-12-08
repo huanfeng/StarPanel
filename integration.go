@@ -76,7 +76,7 @@ type ruleEndpoint struct {
 	CheckedAt      time.Time `json:"checked_at,omitzero"`
 }
 
-func (integration *ruleIntegration) endpoint(manager *rules.Manager) http.HandlerFunc {
+func (integration *ruleIntegration) endpoint(current func() *rules.Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		values := r.Header.Values("Authorization")
 		if len(values) != 1 || !integration.authorized(values[0]) {
@@ -86,6 +86,11 @@ func (integration *ruleIntegration) endpoint(manager *rules.Manager) http.Handle
 		}
 		if r.PathValue("id") != integration.ruleID {
 			http.NotFound(w, r)
+			return
+		}
+		manager := current()
+		if manager == nil {
+			http.Error(w, "rules feature is disabled", http.StatusServiceUnavailable)
 			return
 		}
 		for _, view := range manager.List() {

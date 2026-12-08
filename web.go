@@ -133,6 +133,8 @@ type webApp struct {
 	ctx          context.Context
 	cfg          webConfig
 	socket       *net.UDPConn
+	featMu       sync.RWMutex
+	features     *featureHub
 	rules        *rules.Manager
 	ddns         *ddns.Manager
 	proxy        *proxy.Manager
@@ -347,24 +349,18 @@ func runWeb(ctx context.Context, args []string) error {
 		log.Printf("TCP mapping listening on %s, forwarding to %s", mapper.Addr(), cfg.tcp.Target)
 	}
 	admin, _ := netip.ParseAddrPort(listener.Addr().String())
-	app.rules, err = rules.Open(jobCtx, rules.Options{
+	// 每个功能只在开启时才创建管理器；关闭时没有协程、监听或定时器。
+	if app.features, err = openFeatureHub(*rulesFile + ".features.json"); err != nil {
+		return err
+	}
+	app.registerFeatures(jobCtx, rules.Options{
 		Path: *rulesFile, VerifyKey: cfg.accessKey, WebhookToken: cfg.token,
 		Admin: admin, ReservedTCP: legacyTCP, DefaultServers: settings.Servers,
-	})
-	if err != nil {
-		return fmt.Errorf("load rules: %w", err)
+	}, *rulesFile)
+	if err = app.features.StartEnabled(); err != nil {
+		return err
 	}
-	defer app.rules.Close()
-	app.ddns, err = ddns.Open(jobCtx, ddns.Options{Path: *rulesFile + ".ddns.json", Rules: app.ddnsRuleEndpoints})
-	if err != nil {
-		return fmt.Errorf("load ddns: %w", err)
-	}
-	defer app.ddns.Close()
-	app.proxy, err = proxy.Open(jobCtx, proxy.Options{Path: *rulesFile + ".proxy.json"})
-	if err != nil {
-		return fmt.Errorf("load proxy: %w", err)
-	}
-	defer app.proxy.Close()
+	defer app.features.Close()
 	pollDone := make(chan struct{})
 	go func() {
 		defer close(pollDone)
@@ -431,16 +427,19 @@ func (a *webApp) routes() http.Handler {
 		_ = json.NewEncoder(w).Encode(snapshot)
 	})
 	mux.HandleFunc("POST /action", a.action)
-	if a.rules != nil {
+	if a.features != nil {
+		a.featureRoutes(mux)
+	}
+	if a.features != nil || a.rules != nil {
 		a.ruleRoutes(mux)
 	}
 	if a.stunSettings != nil {
 		a.stunRoutes(mux)
 	}
-	if a.ddns != nil {
+	if a.features != nil || a.ddns != nil {
 		a.ddnsRoutes(mux)
 	}
-	if a.proxy != nil {
+	if a.features != nil || a.proxy != nil {
 		a.proxyRoutes(mux)
 	}
 	var browser http.Handler = mux
@@ -448,8 +447,8 @@ func (a *webApp) routes() http.Handler {
 		browser = a.adminAuth.wrap(mux)
 	}
 	api := http.NewServeMux()
-	if a.integration != nil && a.rules != nil {
-		api.HandleFunc("GET /api/v1/rules/{id}/endpoint", a.integration.endpoint(a.rules))
+	if a.integration != nil && (a.features != nil || a.rules != nil) {
+		api.HandleFunc("GET /api/v1/rules/{id}/endpoint", a.integration.endpoint(a.rulesM))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

@@ -297,6 +297,10 @@ async function refresh() {
   try {
     const data = await request("/api/ddns");
     if (current !== readVersion) return;
+    if (data?.disabled === true) {
+      window.EasyUI?.markFeatureOff();
+      return;
+    }
     if (!data || typeof data.csrf !== "string" || !data.csrf || !Array.isArray(data.tasks)) {
       throw new Error("管理服务没有返回 DDNS 任务列表。");
     }
@@ -318,6 +322,7 @@ async function refresh() {
 async function poll() {
   if (!document.hidden) {
     await refresh();
+    if (window.EasyUI?.featureOff) return;
     refreshLogs();
   }
   setTimeout(poll, POLL_MS);
@@ -795,4 +800,7 @@ byID("empty-action").addEventListener("click", (event) => {
   else showEditor(null, event.currentTarget);
 });
 
-poll();
+// 先等功能开关状态：功能关闭时不启动轮询（ui.js 不可用时直接启动）。
+(window.EasyUI?.ready ?? Promise.resolve()).then(() => {
+  if (!window.EasyUI?.featureOff) poll();
+});

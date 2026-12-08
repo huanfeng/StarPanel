@@ -25,12 +25,17 @@ func (a *webApp) proxyRoutes(mux *http.ServeMux) {
 		_, _ = io.WriteString(w, proxyJS)
 	})
 	mux.HandleFunc("GET /api/proxy", func(w http.ResponseWriter, _ *http.Request) {
+		m := a.proxyM()
+		if m == nil {
+			writeRuleJSON(w, http.StatusOK, map[string]any{"csrf": a.csrf, "settings": proxy.Settings{}, "status": proxy.Status{Listeners: []proxy.ListenerStatus{}}, "sites": []proxy.View{}, "disabled": true})
+			return
+		}
 		writeRuleJSON(w, http.StatusOK, struct {
 			CSRF     string         `json:"csrf"`
 			Settings proxy.Settings `json:"settings"`
 			Status   proxy.Status   `json:"status"`
 			Sites    []proxy.View   `json:"sites"`
-		}{a.csrf, a.proxy.Settings(), a.proxy.Status(), a.proxy.List()})
+		}{a.csrf, m.Settings(), m.Status(), m.List()})
 	})
 	mux.HandleFunc("PUT /api/proxy/settings", a.proxySettings)
 	mux.HandleFunc("POST /api/proxy/reload", a.proxySettings)
@@ -39,7 +44,12 @@ func (a *webApp) proxyRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/proxy/sites/{id}", a.proxySite)
 	mux.HandleFunc("DELETE /api/proxy/sites/{id}", a.proxySite)
 	mux.HandleFunc("GET /api/proxy/logs", func(w http.ResponseWriter, _ *http.Request) {
-		writeRuleJSON(w, http.StatusOK, map[string]any{"events": a.proxy.Logs()})
+		m := a.proxyM()
+		if m == nil {
+			featureOff(w)
+			return
+		}
+		writeRuleJSON(w, http.StatusOK, map[string]any{"events": m.Logs()})
 	})
 }
 
@@ -47,9 +57,14 @@ func (a *webApp) proxySettings(w http.ResponseWriter, r *http.Request) {
 	if !a.allowMutation(w, r) {
 		return
 	}
+	m := a.proxyM()
+	if m == nil {
+		featureOff(w)
+		return
+	}
 	if r.Method == http.MethodPost { // reload
-		a.proxy.Reload()
-		writeRuleJSON(w, http.StatusOK, map[string]any{"status": a.proxy.Status()})
+		m.Reload()
+		writeRuleJSON(w, http.StatusOK, map[string]any{"status": m.Status()})
 		return
 	}
 	var settings proxy.Settings
@@ -57,16 +72,21 @@ func (a *webApp) proxySettings(w http.ResponseWriter, r *http.Request) {
 		writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": "设置 JSON 无效"})
 		return
 	}
-	status, err := a.proxy.SetSettings(settings)
+	status, err := m.SetSettings(settings)
 	if err != nil {
 		writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeRuleJSON(w, http.StatusOK, map[string]any{"settings": a.proxy.Settings(), "status": status})
+	writeRuleJSON(w, http.StatusOK, map[string]any{"settings": m.Settings(), "status": status})
 }
 
 func (a *webApp) proxySite(w http.ResponseWriter, r *http.Request) {
 	if !a.allowMutation(w, r) {
+		return
+	}
+	m := a.proxyM()
+	if m == nil {
+		featureOff(w)
 		return
 	}
 	id := r.PathValue("id")
@@ -74,7 +94,7 @@ func (a *webApp) proxySite(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.Method {
 	case http.MethodDelete:
-		if err = a.proxy.Delete(id); err == nil {
+		if err = m.Delete(id); err == nil {
 			writeRuleJSON(w, http.StatusOK, map[string]any{})
 			return
 		}
@@ -86,7 +106,7 @@ func (a *webApp) proxySite(w http.ResponseWriter, r *http.Request) {
 			writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": "请求内容无效"})
 			return
 		}
-		view, err = a.proxy.SetEnabled(id, *body.Enabled)
+		view, err = m.SetEnabled(id, *body.Enabled)
 	default:
 		var site proxy.Site
 		if !decodeWebJSON(w, r, &site) {
@@ -94,9 +114,9 @@ func (a *webApp) proxySite(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.Method == http.MethodPut {
-			view, err = a.proxy.Update(id, site)
+			view, err = m.Update(id, site)
 		} else {
-			view, err = a.proxy.Create(site)
+			view, err = m.Create(site)
 		}
 	}
 	if err != nil {

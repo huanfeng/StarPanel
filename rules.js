@@ -465,6 +465,10 @@ async function refresh() {
   try {
     const data = await request("/api/rules");
     if (current !== readVersion) return;
+    if (data?.disabled === true) {
+      window.EasyUI?.markFeatureOff();
+      return;
+    }
     if (!data || typeof data.csrf !== "string" || !data.csrf || !Array.isArray(data.rules)) {
       throw new Error("管理服务没有返回规则列表。");
     }
@@ -484,6 +488,7 @@ async function refresh() {
 
 async function poll() {
   await refresh();
+  if (window.EasyUI?.featureOff) return;
   refreshLogs();
   setTimeout(poll, 1000);
 }
@@ -953,4 +958,7 @@ deletion.addEventListener("close", () => {
   else if (details.open) byID("delete-rule").focus();
 });
 
-poll();
+// 先等功能开关状态：功能关闭时不启动轮询（ui.js 不可用时直接启动）。
+(window.EasyUI?.ready ?? Promise.resolve()).then(() => {
+  if (!window.EasyUI?.featureOff) poll();
+});

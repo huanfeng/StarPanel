@@ -20,10 +20,11 @@ var ddnsJS string
 // ddnsRuleEndpoints 把规则当前的公网映射提供给 DDNS 作为 IP 来源。
 // 只有规则已启用且公网验证通过（reachable）时才标记为 Verified。
 func (a *webApp) ddnsRuleEndpoints() []ddns.RuleEndpoint {
-	if a.rules == nil {
+	m := a.rulesM()
+	if m == nil {
 		return nil
 	}
-	views := a.rules.List()
+	views := m.List()
 	result := make([]ddns.RuleEndpoint, 0, len(views))
 	for _, view := range views {
 		item := ddns.RuleEndpoint{ID: view.Rule.ID, Name: view.Rule.Name}
@@ -46,6 +47,11 @@ func (a *webApp) ddnsRoutes(mux *http.ServeMux) {
 		_, _ = io.WriteString(w, ddnsJS)
 	})
 	mux.HandleFunc("GET /api/ddns", func(w http.ResponseWriter, _ *http.Request) {
+		m := a.ddnsM()
+		if m == nil {
+			writeRuleJSON(w, http.StatusOK, map[string]any{"csrf": a.csrf, "tasks": []ddns.View{}, "interfaces": []ddns.NetInterface{}, "rules": []any{}, "disabled": true})
+			return
+		}
 		type ruleItem struct {
 			ID       string `json:"id"`
 			Name     string `json:"name"`
@@ -61,7 +67,7 @@ func (a *webApp) ddnsRoutes(mux *http.ServeMux) {
 			Tasks      []ddns.View         `json:"tasks"`
 			Interfaces []ddns.NetInterface `json:"interfaces"`
 			Rules      []ruleItem          `json:"rules"`
-		}{a.csrf, a.ddns.List(), ddns.SystemInterfaces(), rules})
+		}{a.csrf, m.List(), ddns.SystemInterfaces(), rules})
 	})
 	mux.HandleFunc("POST /api/ddns", a.ddnsMutation)
 	mux.HandleFunc("PUT /api/ddns/{id}", a.ddnsMutation)
@@ -69,7 +75,12 @@ func (a *webApp) ddnsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/ddns/{id}", a.ddnsMutation)
 	mux.HandleFunc("POST /api/ddns/{id}/run", a.ddnsMutation)
 	mux.HandleFunc("GET /api/ddns/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
-		events, err := a.ddns.Logs(r.PathValue("id"))
+		m := a.ddnsM()
+		if m == nil {
+			featureOff(w)
+			return
+		}
+		events, err := m.Logs(r.PathValue("id"))
 		if err != nil {
 			writeRuleJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
@@ -82,12 +93,17 @@ func (a *webApp) ddnsMutation(w http.ResponseWriter, r *http.Request) {
 	if !a.allowMutation(w, r) {
 		return
 	}
+	m := a.ddnsM()
+	if m == nil {
+		featureOff(w)
+		return
+	}
 	id := r.PathValue("id")
 	var view ddns.View
 	var err error
 	switch {
 	case r.Method == http.MethodDelete:
-		err = a.ddns.Delete(id)
+		err = m.Delete(id)
 		if err == nil {
 			writeRuleJSON(w, http.StatusOK, map[string]any{})
 			return
@@ -100,10 +116,10 @@ func (a *webApp) ddnsMutation(w http.ResponseWriter, r *http.Request) {
 			writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": "请求内容无效"})
 			return
 		}
-		view, err = a.ddns.SetEnabled(id, *body.Enabled)
+		view, err = m.SetEnabled(id, *body.Enabled)
 	case r.Method == http.MethodPost && id != "":
-		if err = a.ddns.RunNow(id); err == nil {
-			for _, v := range a.ddns.List() {
+		if err = m.RunNow(id); err == nil {
+			for _, v := range m.List() {
 				if v.Task.ID == id {
 					view = v
 				}
@@ -116,9 +132,9 @@ func (a *webApp) ddnsMutation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.Method == http.MethodPut {
-			view, err = a.ddns.Update(id, task)
+			view, err = m.Update(id, task)
 		} else {
-			view, err = a.ddns.Create(task)
+			view, err = m.Create(task)
 		}
 	}
 	if err != nil {

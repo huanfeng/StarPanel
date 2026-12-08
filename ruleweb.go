@@ -34,11 +34,16 @@ func (a *webApp) ruleRoutes(mux *http.ServeMux) {
 		_, _ = io.WriteString(w, rulesJS)
 	})
 	mux.HandleFunc("GET /api/rules", func(w http.ResponseWriter, _ *http.Request) {
+		m := a.rulesM()
+		if m == nil {
+			writeRuleJSON(w, http.StatusOK, map[string]any{"csrf": a.csrf, "rules": []rules.View{}, "interfaces": []rules.Interface{}, "disabled": true})
+			return
+		}
 		writeRuleJSON(w, http.StatusOK, struct {
 			CSRF       string            `json:"csrf"`
 			Rules      []rules.View      `json:"rules"`
 			Interfaces []rules.Interface `json:"interfaces"`
-		}{a.csrf, a.rules.List(), rules.Interfaces()})
+		}{a.csrf, m.List(), rules.Interfaces()})
 	})
 	mux.HandleFunc("POST /api/rules", a.ruleMutation)
 	mux.HandleFunc("PUT /api/rules/{id}", a.ruleMutation)
@@ -53,7 +58,12 @@ func (a *webApp) ruleRoutes(mux *http.ServeMux) {
 }
 
 func (a *webApp) ruleLogs(w http.ResponseWriter, r *http.Request) {
-	events, err := a.rules.Logs(r.PathValue("id"))
+	m := a.rulesM()
+	if m == nil {
+		featureOff(w)
+		return
+	}
+	events, err := m.Logs(r.PathValue("id"))
 	if err != nil {
 		writeRuleJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
@@ -68,6 +78,11 @@ func (a *webApp) ruleLogs(w http.ResponseWriter, r *http.Request) {
 
 func (a *webApp) testRuleWebhook(w http.ResponseWriter, r *http.Request, slots chan struct{}) {
 	if !a.allowMutation(w, r) {
+		return
+	}
+	m := a.rulesM()
+	if m == nil {
+		featureOff(w)
 		return
 	}
 	var draft struct {
@@ -103,7 +118,7 @@ func (a *webApp) testRuleWebhook(w http.ResponseWriter, r *http.Request, slots c
 	defer cancel()
 	stop := context.AfterFunc(a.ctx, cancel)
 	defer stop()
-	result, err := a.rules.TestWebhook(ctx, draft.RuleID, *draft.Rule, endpoint)
+	result, err := m.TestWebhook(ctx, draft.RuleID, *draft.Rule, endpoint)
 	if errors.Is(err, rules.ErrNotFound) {
 		writeRuleJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	} else if err != nil && !result.Attempted {
@@ -117,16 +132,21 @@ func (a *webApp) ruleMutation(w http.ResponseWriter, r *http.Request) {
 	if !a.allowMutation(w, r) {
 		return
 	}
+	m := a.rulesM()
+	if m == nil {
+		featureOff(w)
+		return
+	}
 	id := r.PathValue("id")
 	var err error
 	switch {
 	case r.Method == http.MethodDelete:
-		err = a.rules.Delete(id)
+		err = m.Delete(id)
 		if err == nil {
 			w.WriteHeader(http.StatusNoContent)
 		}
 	case r.Method == http.MethodPost && id != "":
-		err = a.rules.Check(id)
+		err = m.Check(id)
 		if err == nil {
 			w.WriteHeader(http.StatusAccepted)
 		}
@@ -139,7 +159,7 @@ func (a *webApp) ruleMutation(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		var view rules.View
-		view, err = a.rules.SetEnabled(id, *patch.Enabled)
+		view, err = m.SetEnabled(id, *patch.Enabled)
 		if err == nil {
 			writeRuleJSON(w, http.StatusOK, view)
 		}
@@ -152,9 +172,9 @@ func (a *webApp) ruleMutation(w http.ResponseWriter, r *http.Request) {
 		var view rules.View
 		status := http.StatusOK
 		if r.Method == http.MethodPut {
-			view, err = a.rules.Update(id, rule)
+			view, err = m.Update(id, rule)
 		} else {
-			view, err = a.rules.Create(rule)
+			view, err = m.Create(rule)
 			status = http.StatusCreated
 		}
 		if err == nil {
