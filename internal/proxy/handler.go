@@ -85,6 +85,9 @@ func hasDotSegments(path string) bool {
 }
 
 func (m *Manager) serve(w http.ResponseWriter, r *http.Request) {
+	if m.serveACMEChallenge(w, r) {
+		return
+	}
 	rt := m.router.Load()
 	if rt == nil {
 		http.NotFound(w, r)
@@ -130,4 +133,26 @@ func (m *Manager) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	site.proxy.ServeHTTP(w, r)
+}
+
+const acmeChallengePrefix = "/.well-known/acme-challenge/"
+
+// serveACMEChallenge 仅处理明文 HTTP 的 GET 请求；命中时写出 keyAuth 并返回 true。
+func (m *Manager) serveACMEChallenge(w http.ResponseWriter, r *http.Request) bool {
+	fn := m.opts.ACMEChallenge
+	if fn == nil || r.TLS != nil || r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, acmeChallengePrefix) {
+		return false
+	}
+	token := strings.TrimPrefix(r.URL.Path, acmeChallengePrefix)
+	if token == "" || strings.Contains(token, "/") {
+		return false
+	}
+	keyAuth, ok := fn(hostOnly(r.Host), token)
+	if !ok {
+		return false
+	}
+	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, keyAuth)
+	return true
 }

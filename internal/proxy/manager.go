@@ -27,6 +27,9 @@ type Options struct {
 	Path string
 	// Certs 是可选的证书提供者（如 ACME）；为 nil 时只使用文件证书。
 	Certs CertProvider
+	// ACMEChallenge 可选：在 HTTP(80) 监听上、站点路由与 HTTPS 跳转之前，
+	// 应答 /.well-known/acme-challenge/{token}（HTTP-01）。ok 为 false 时继续原流程。
+	ACMEChallenge func(host, token string) (keyAuth string, ok bool)
 
 	// 以下字段供测试注入，生产环境留空即可。
 	// Listen 默认 net.Listen。
