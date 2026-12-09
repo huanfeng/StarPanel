@@ -256,7 +256,7 @@ func runWeb(ctx context.Context, args []string) error {
 		return err
 	}
 	// 「保持登录」的会话持久化到规则文件旁，重启和更新部署后不必重新登录。
-	auth.setSessionStore(*rulesFile + ".sessions.json")
+	auth.setSessionStore(*rulesFile+".sessions.json", password)
 	integration, err := loadRuleIntegration()
 	if err != nil {
 		return err

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -55,6 +56,11 @@ type persistedSession struct {
 }
 
 type persistedSessions struct {
+	// Salt 与 Binding 把会话文件绑定到当前的管理员账号和密码：
+	// Binding = HMAC-SHA256(Salt, 凭据密钥)。账号或密码变更后绑定不再匹配，
+	// 加载时会丢弃全部持久化会话，避免旧的 30 天登录在改密码后依然有效。
+	Salt     string             `json:"salt"`
+	Binding  string             `json:"binding"`
 	Sessions []persistedSession `json:"sessions"`
 }
 
@@ -62,6 +68,8 @@ type adminAuth struct {
 	usernameHash [32]byte
 	passwordHash [32]byte
 	salt         [16]byte
+	credKey      [32]byte // 由账号与密码派生的稳定密钥，仅用于绑定会话文件
+	storeSalt    [16]byte
 	secureCookie bool
 	workers      chan struct{}
 	now          func() time.Time
@@ -99,13 +107,18 @@ func newAdminAuth(username, password string, secureCookie bool) (*adminAuth, err
 
 // setSessionStore 启用“保持登录”会话的磁盘持久化。path 为空则保持纯内存行为。
 // 启动时加载文件并丢弃过期或损坏的条目；文件整体损坏时忽略并从空开始，不阻止启动。
-func (a *adminAuth) setSessionStore(path string) {
+func (a *adminAuth) setSessionStore(path, password string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.storePath = path
 	if path == "" {
 		return
 	}
+	// 密码只在此处用于派生绑定密钥，不会保存。盐取账号哈希，所以账号或密码任一变化密钥都会变。
+	if key, err := pbkdf2.Key(sha256.New, password, append([]byte("easypanel-session-binding-v1\x00"), a.usernameHash[:]...), sessionBindingIterations, sha256.Size); err == nil {
+		a.credKey = [32]byte(key)
+	}
+	rand.Read(a.storeSalt[:])
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -113,6 +126,14 @@ func (a *adminAuth) setSessionStore(path string) {
 	var stored persistedSessions
 	if json.Unmarshal(data, &stored) != nil {
 		return
+	}
+	if !a.bindingMatches(stored) {
+		// 凭据已变更（或旧文件没有绑定）：丢弃所有持久化会话并改写文件。
+		a.persistLocked()
+		return
+	}
+	if salt, err := hex.DecodeString(stored.Salt); err == nil && len(salt) == len(a.storeSalt) {
+		copy(a.storeSalt[:], salt)
 	}
 	now := a.now()
 	dropped := false
@@ -154,11 +175,30 @@ func (a *adminAuth) trimPersistentLocked() bool {
 }
 
 // persistLocked 把当前所有持久会话原子写入磁盘（0600）。调用方须持有 a.mu。
+// sessionBindingIterations 是会话文件绑定密钥的 PBKDF2 迭代次数，与登录校验同等成本；测试里调低以加快速度。
+var sessionBindingIterations = adminPasswordIterations
+
+func (a *adminAuth) binding(salt []byte) string {
+	mac := hmac.New(sha256.New, salt)
+	mac.Write(a.credKey[:])
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (a *adminAuth) bindingMatches(stored persistedSessions) bool {
+	salt, err := hex.DecodeString(stored.Salt)
+	if err != nil || len(salt) != len(a.storeSalt) {
+		return false
+	}
+	return hmac.Equal([]byte(stored.Binding), []byte(a.binding(salt)))
+}
+
 func (a *adminAuth) persistLocked() {
 	if a.storePath == "" {
 		return
 	}
 	var stored persistedSessions
+	stored.Salt = hex.EncodeToString(a.storeSalt[:])
+	stored.Binding = a.binding(a.storeSalt[:])
 	stored.Sessions = []persistedSession{}
 	for id, s := range a.sessions {
 		if s.persistent {
@@ -338,7 +378,11 @@ func (a *adminAuth) logout(w http.ResponseWriter, r *http.Request, id [32]byte, 
 			renderAccessForm(w, http.StatusForbidden, session.csrf, "操作页面已失效，请重新确认。", true)
 			return
 		}
-		a.removeSession(id)
+		if r.PostForm.Get("all") == "1" {
+			a.removeAllSessions()
+		} else {
+			a.removeSession(id)
+		}
 		a.setCookie(w, "session", "", -1)
 		if wantsJSON {
 			writeRuleJSON(w, http.StatusOK, map[string]string{"redirect": "/login"})
@@ -399,6 +443,20 @@ func (a *adminAuth) session(r *http.Request) ([32]byte, adminSession, bool) {
 		return [32]byte{}, adminSession{}, false
 	}
 	return id, session, true
+}
+
+// removeAllSessions 使所有设备上的登录失效（包括已持久化的“保持登录”会话）。
+func (a *adminAuth) removeAllSessions() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	persistent := false
+	for id, s := range a.sessions {
+		persistent = persistent || s.persistent
+		delete(a.sessions, id)
+	}
+	if persistent {
+		a.persistLocked()
+	}
 }
 
 func (a *adminAuth) removeSession(id [32]byte) {

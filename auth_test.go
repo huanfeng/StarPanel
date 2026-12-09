@@ -17,7 +17,7 @@ import (
 )
 
 func TestAdminLoginProtectsConsoleAndExpires(t *testing.T) {
-	auth, err := newAdminAuth("operator", "test password only", true)
+	auth, err := newAdminAuth("operator", testPassword, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestAdminLoginProtectsConsoleAndExpires(t *testing.T) {
 }
 
 func TestAdminLoginLimitsFailedAttempts(t *testing.T) {
-	auth, err := newAdminAuth("operator", "test password only", false)
+	auth, err := newAdminAuth("operator", testPassword, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,6 +167,10 @@ func TestAdminLoginLimitsFailedAttempts(t *testing.T) {
 	}
 }
 
+const testPassword = "test password only"
+
+func init() { sessionBindingIterations = 1000 }
+
 type loginHarness struct {
 	t       *testing.T
 	auth    *adminAuth
@@ -176,12 +180,12 @@ type loginHarness struct {
 
 func newLoginHarness(t *testing.T, storePath string, now *time.Time) *loginHarness {
 	t.Helper()
-	auth, err := newAdminAuth("operator", "test password only", false)
+	auth, err := newAdminAuth("operator", testPassword, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	auth.now = func() time.Time { return *now }
-	auth.setSessionStore(storePath)
+	auth.setSessionStore(storePath, testPassword)
 	return &loginHarness{t: t, auth: auth, handler: auth.wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})), now: now}
@@ -380,5 +384,121 @@ func TestCorruptSessionFileDoesNotBlockStartup(t *testing.T) {
 		if !h.authenticated(h.login("1")) {
 			t.Fatalf("%s: login must still work", name)
 		}
+	}
+}
+
+func newLoginHarnessAs(t *testing.T, user, password, storePath string, now *time.Time) *loginHarness {
+	t.Helper()
+	auth, err := newAdminAuth(user, password, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.now = func() time.Time { return *now }
+	auth.setSessionStore(storePath, password)
+	return &loginHarness{t: t, auth: auth, handler: auth.wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})), now: now}
+}
+
+// 改了管理员密码或账号后，旧的“保持登录”会话必须失效，而不是继续有效 30 天。
+func TestPersistentSessionsDoNotSurviveCredentialChange(t *testing.T) {
+	for name, change := range map[string]struct{ user, password string }{
+		"密码变更": {"operator", "a different password"},
+		"账号变更": {"someone-else", testPassword},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rules.json.sessions.json")
+			now := time.Now()
+			original := newLoginHarness(t, path, &now)
+			kept := original.login("1")
+
+			unchanged := newLoginHarnessAs(t, "operator", testPassword, path, &now)
+			if !unchanged.authenticated(kept) {
+				t.Fatal("same credentials: the remembered session must survive a restart")
+			}
+			changed := newLoginHarnessAs(t, change.user, change.password, path, &now)
+			if changed.authenticated(kept) {
+				t.Fatal("remembered session must be rejected after the credentials changed")
+			}
+			data, _ := os.ReadFile(path)
+			var stored persistedSessions
+			if err := json.Unmarshal(data, &stored); err != nil || len(stored.Sessions) != 0 {
+				t.Fatalf("stale sessions must be wiped from the file: %v %s", err, data)
+			}
+			// 改回原凭据也不能让被丢弃的会话复活。
+			if newLoginHarnessAs(t, "operator", testPassword, path, &now).authenticated(kept) {
+				t.Fatal("a discarded session must not come back")
+			}
+		})
+	}
+}
+
+// 没有凭据绑定的会话文件（例如被手工编辑或来自旧版本）不能被信任。
+func TestSessionFileWithoutBindingIsDiscarded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json.sessions.json")
+	now := time.Now()
+	h := newLoginHarness(t, path, &now)
+	kept := h.login("1")
+	data, _ := os.ReadFile(path)
+	var stored persistedSessions
+	if err := json.Unmarshal(data, &stored); err != nil || len(stored.Sessions) != 1 {
+		t.Fatalf("setup: %v %s", err, data)
+	}
+	stored.Binding, stored.Salt = "", ""
+	forged, _ := json.Marshal(stored)
+	if err := os.WriteFile(path, forged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if newLoginHarness(t, path, &now).authenticated(kept) {
+		t.Fatal("an unbound session file must not authenticate anyone")
+	}
+}
+
+// 「退出所有设备」：普通会话和保持登录的会话都要失效，磁盘文件同步清空。
+func TestLogoutAllRevokesEverySession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json.sessions.json")
+	now := time.Now()
+	h := newLoginHarness(t, path, &now)
+	current, other, plain := h.login("1"), h.login("1"), h.login("")
+	var session struct {
+		CSRF string `json:"csrf"`
+	}
+	if err := json.Unmarshal(h.do(http.MethodGet, "/api/session", nil, current).Body.Bytes(), &session); err != nil || session.CSRF == "" {
+		t.Fatalf("no csrf: %v", err)
+	}
+	// 缺少 all=1 时只退出当前会话。
+	only := h.login("1")
+	var onlyCSRF struct {
+		CSRF string `json:"csrf"`
+	}
+	_ = json.Unmarshal(h.do(http.MethodGet, "/api/session", nil, only).Body.Bytes(), &onlyCSRF)
+	r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/logout", strings.NewReader(url.Values{"csrf": {onlyCSRF.CSRF}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Accept", "application/json")
+	r.AddCookie(only)
+	h.handler.ServeHTTP(httptest.NewRecorder(), r)
+	if h.authenticated(only) || !h.authenticated(other) {
+		t.Fatal("a plain logout must only end the current session")
+	}
+
+	form := url.Values{"csrf": {session.CSRF}, "all": {"1"}}
+	r = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/logout", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Accept", "application/json")
+	r.AddCookie(current)
+	w := httptest.NewRecorder()
+	h.handler.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("logout all: %d %s", w.Code, w.Body)
+	}
+	for name, cookie := range map[string]*http.Cookie{"current": current, "other device": other, "plain": plain} {
+		if h.authenticated(cookie) {
+			t.Fatalf("%s must be logged out", name)
+		}
+	}
+	data, _ := os.ReadFile(path)
+	var stored persistedSessions
+	if err := json.Unmarshal(data, &stored); err != nil || len(stored.Sessions) != 0 {
+		t.Fatalf("the session file must be emptied: %v %s", err, data)
 	}
 }
