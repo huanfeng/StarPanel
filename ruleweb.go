@@ -16,19 +16,28 @@ import (
 	"easypanel/internal/rules"
 )
 
-//go:embed rules.html
-var rulesHTML string
+//go:embed traversal.html
+var traversalHTML string
+
+//go:embed forward.html
+var forwardHTML string
 
 //go:embed rules.js
 var rulesJS string
 
 func (a *webApp) ruleRoutes(mux *http.ServeMux) {
-	showRules := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, rulesHTML)
+	page := func(html string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, html)
+		}
 	}
-	mux.HandleFunc("GET /{$}", showRules)
-	mux.HandleFunc("GET /rules", showRules)
+	mux.HandleFunc("GET /traversal", page(traversalHTML))
+	mux.HandleFunc("GET /forward", page(forwardHTML))
+	// 旧地址：规则页已拆分为穿透与转发，/ 现在是概览。
+	mux.HandleFunc("GET /rules", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/traversal", http.StatusMovedPermanently)
+	})
 	mux.HandleFunc("GET /rules.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = io.WriteString(w, rulesJS)

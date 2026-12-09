@@ -667,7 +667,7 @@
   // 关闭时只隐藏该区块的内容（不影响整页）。所有页面的侧边栏导航按开关状态加标记。
   // 整页关闭时设置 html[data-feature-off]，区块关闭时设置 section[data-feature-off]，
   // 由 CSS 隐藏内容，并暴露 EasyUI.featureOff / EasyUI.isFeatureOff(name) / EasyUI.ready 供页面脚本停止轮询。
-  const FEATURE_LINKS = { "/": "rules", "/ddns": "ddns", "/proxy": "proxy" };
+  const FEATURE_LINKS = { "/traversal": "rules", "/forward": "rules", "/ddns": "ddns", "/proxy": "proxy" };
   const pageFeature = document.body?.dataset.feature || "";
   let features = null;
   let featuresCsrf = "";

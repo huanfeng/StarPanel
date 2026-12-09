@@ -14,3 +14,7 @@
 /rules.json.ddns.json.logs/
 /rules.json.proxy.json
 /rules.json.features.json
+/rules.json.sessions.json
+/rules.json.tls/
+/rules.json.acme/
+/rules.json.acme.json

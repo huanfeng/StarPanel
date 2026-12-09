@@ -38,8 +38,13 @@
           {{if .Message}}<p class="access-error" role="alert">{{.Message}}</p>{{end}}
           <label class="access-field">账号<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="64"></label>
           <label class="access-field">密码<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+          <div class="access-checks">
+            <label class="access-check"><input type="checkbox" id="remember-username"> 记住账号</label>
+            <label class="access-check"><input type="checkbox" name="remember" value="1"> 保持登录 30 天</label>
+          </div>
           <button class="primary" type="submit">登录</button>
         </form>
+        <script src="/login.js" defer></script>
       {{end}}
     </section>
   </main>

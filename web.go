@@ -42,6 +42,15 @@ var statusJS string
 //go:embed ui.js
 var uiJS string
 
+//go:embed login.js
+var loginJS string
+
+//go:embed overview.html
+var overviewHTML string
+
+//go:embed overview.js
+var overviewJS string
+
 //go:embed console.css
 var consoleCSS string
 
@@ -140,6 +149,8 @@ type webApp struct {
 	ddns         *ddns.Manager
 	proxy        *proxy.Manager
 	acme         *acme.Manager
+	started      time.Time
+	tlsMode      string
 	stunSettings *stunconfig.Store
 	inheritedTCP *tcpmap.Mapper
 	stunApplyMu  sync.Mutex
@@ -212,7 +223,14 @@ func runWeb(ctx context.Context, args []string) error {
 		}
 		*rulesFile = filepath.Join(configDir, "easypanel", "rules.json")
 	}
+	tlsMode := "none"
+	if *cert != "" {
+		tlsMode = "custom"
+	} else if *publicURL != "" {
+		tlsMode = "proxy"
+	}
 	if !ip.IsLoopback() && *cert == "" {
+		tlsMode = "self-signed"
 		// 非回环监听必须使用 TLS。没有提供证书时自动生成自签名证书，普通用户无需自备证书；
 		// 浏览器首次访问会提示证书不受信任，可对照启动日志里的指纹确认后信任。
 		var fingerprint string
@@ -237,6 +255,8 @@ func runWeb(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// 「保持登录」的会话持久化到规则文件旁，重启和更新部署后不必重新登录。
+	auth.setSessionStore(*rulesFile + ".sessions.json")
 	integration, err := loadRuleIntegration()
 	if err != nil {
 		return err
@@ -333,7 +353,7 @@ func runWeb(ctx context.Context, args []string) error {
 	app := &webApp{
 		ctx: jobCtx, cfg: cfg, socket: socket, host: listener.Addr().String(), csrf: csrf,
 		sent: make(map[string]publish.Update), stunSettings: settings,
-		adminAuth: auth, integration: integration,
+		adminAuth: auth, integration: integration, started: time.Now(), tlsMode: tlsMode,
 	}
 	if *publicURL != "" {
 		app.host = strings.TrimPrefix(*publicURL, "https://")
@@ -415,6 +435,19 @@ func runWeb(ctx context.Context, args []string) error {
 func (a *webApp) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+diagnosticsPath, a.diagnostics)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(overviewHTML))
+	})
+	mux.HandleFunc("GET /overview.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(overviewJS))
+	})
+	a.overviewRoutes(mux)
+	mux.HandleFunc("GET /login.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(loginJS))
+	})
 	mux.HandleFunc("GET /ui.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(uiJS))

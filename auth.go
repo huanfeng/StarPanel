@@ -6,11 +6,16 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +27,8 @@ const (
 	adminPasswordIterations = 600_000
 	adminSessionLifetime    = 8 * time.Hour
 	adminSessionLimit       = 64
+	adminRememberLifetime   = 30 * 24 * time.Hour
+	adminPersistLimit       = 32
 	loginFormLifetime       = 10 * time.Minute
 	loginRateWindow         = time.Minute
 	loginRatePerAddress     = 6
@@ -35,8 +42,20 @@ var loginPage = template.Must(template.New("admin-access").Parse(loginHTML))
 var adminUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$`)
 
 type adminSession struct {
-	csrf    string
-	expires time.Time
+	csrf       string
+	expires    time.Time
+	persistent bool
+}
+
+// persistedSession 是落盘格式：只保存会话令牌的 SHA-256 哈希，绝不保存令牌明文。
+type persistedSession struct {
+	ID      string    `json:"id"`
+	CSRF    string    `json:"csrf"`
+	Expires time.Time `json:"expires"`
+}
+
+type persistedSessions struct {
+	Sessions []persistedSession `json:"sessions"`
 }
 
 type adminAuth struct {
@@ -49,6 +68,7 @@ type adminAuth struct {
 
 	mu         sync.Mutex
 	sessions   map[[32]byte]adminSession
+	storePath  string
 	rateEnds   time.Time
 	rateTotal  int
 	rateByAddr map[string]int
@@ -77,10 +97,89 @@ func newAdminAuth(username, password string, secureCookie bool) (*adminAuth, err
 	return auth, nil
 }
 
+// setSessionStore 启用“保持登录”会话的磁盘持久化。path 为空则保持纯内存行为。
+// 启动时加载文件并丢弃过期或损坏的条目；文件整体损坏时忽略并从空开始，不阻止启动。
+func (a *adminAuth) setSessionStore(path string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.storePath = path
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var stored persistedSessions
+	if json.Unmarshal(data, &stored) != nil {
+		return
+	}
+	now := a.now()
+	dropped := false
+	for _, item := range stored.Sessions {
+		raw, err := hex.DecodeString(item.ID)
+		if err != nil || len(raw) != sha256.Size || item.CSRF == "" || !now.Before(item.Expires) {
+			dropped = true
+			continue
+		}
+		a.sessions[[32]byte(raw)] = adminSession{csrf: item.CSRF, expires: item.Expires, persistent: true}
+	}
+	if a.trimPersistentLocked() || dropped {
+		a.persistLocked()
+	}
+}
+
+// trimPersistentLocked 把持久会话数量限制在 adminPersistLimit，淘汰最早到期的；返回是否有淘汰。
+func (a *adminAuth) trimPersistentLocked() bool {
+	trimmed := false
+	for {
+		var oldestID [32]byte
+		var oldest time.Time
+		count := 0
+		for id, s := range a.sessions {
+			if !s.persistent {
+				continue
+			}
+			count++
+			if oldest.IsZero() || s.expires.Before(oldest) {
+				oldestID, oldest = id, s.expires
+			}
+		}
+		if count <= adminPersistLimit {
+			return trimmed
+		}
+		delete(a.sessions, oldestID)
+		trimmed = true
+	}
+}
+
+// persistLocked 把当前所有持久会话原子写入磁盘（0600）。调用方须持有 a.mu。
+func (a *adminAuth) persistLocked() {
+	if a.storePath == "" {
+		return
+	}
+	var stored persistedSessions
+	stored.Sessions = []persistedSession{}
+	for id, s := range a.sessions {
+		if s.persistent {
+			stored.Sessions = append(stored.Sessions, persistedSession{ID: hex.EncodeToString(id[:]), CSRF: s.csrf, Expires: s.expires})
+		}
+	}
+	slices.SortFunc(stored.Sessions, func(x, y persistedSession) int { return strings.Compare(x.ID, y.ID) })
+	data, err := json.Marshal(stored)
+	if err != nil {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(a.storePath), 0o700) != nil {
+		return
+	}
+	_ = writeAtomic(a.storePath, data, 0o600)
+}
+
 func (a *adminAuth) wrap(next http.Handler) http.Handler {
 	protect := http.NewCrossOriginProtection()
 	return protect.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.URL.Path == "/favicon.ico" || r.URL.Path == "/console.css") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		if (r.URL.Path == "/favicon.ico" || r.URL.Path == "/console.css" || r.URL.Path == "/login.js") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -191,7 +290,12 @@ func (a *adminAuth) login(w http.ResponseWriter, r *http.Request) {
 	if id, _, authenticated := a.session(r); authenticated {
 		a.removeSession(id)
 	}
-	a.setCookie(w, "session", a.createSession(), adminSessionLifetime)
+	lifetime := adminSessionLifetime
+	remember := r.PostForm.Get("remember")
+	if remember == "1" || remember == "on" {
+		lifetime = adminRememberLifetime
+	}
+	a.setCookie(w, "session", a.createSession(lifetime), lifetime)
 	a.setCookie(w, "login", "", -1)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -246,7 +350,7 @@ func (a *adminAuth) logout(w http.ResponseWriter, r *http.Request, id [32]byte, 
 	}
 }
 
-func (a *adminAuth) createSession() string {
+func (a *adminAuth) createSession(lifetime time.Duration) string {
 	value := rand.Text()
 	hash := sha256.Sum256([]byte(value))
 	now := a.now()
@@ -254,17 +358,27 @@ func (a *adminAuth) createSession() string {
 	defer a.mu.Unlock()
 	var oldestID [32]byte
 	var oldest time.Time
+	changed := false
 	for id, candidate := range a.sessions {
 		if !now.Before(candidate.expires) {
 			delete(a.sessions, id)
+			changed = changed || candidate.persistent
 		} else if oldest.IsZero() || candidate.expires.Before(oldest) {
 			oldestID, oldest = id, candidate.expires
 		}
 	}
 	if len(a.sessions) >= adminSessionLimit {
+		changed = changed || a.sessions[oldestID].persistent
 		delete(a.sessions, oldestID)
 	}
-	a.sessions[hash] = adminSession{csrf: rand.Text(), expires: now.Add(adminSessionLifetime)}
+	persistent := lifetime > adminSessionLifetime && a.storePath != ""
+	a.sessions[hash] = adminSession{csrf: rand.Text(), expires: now.Add(lifetime), persistent: persistent}
+	if persistent {
+		a.trimPersistentLocked()
+	}
+	if persistent || changed {
+		a.persistLocked()
+	}
 	return value
 }
 
@@ -279,6 +393,9 @@ func (a *adminAuth) session(r *http.Request) ([32]byte, adminSession, bool) {
 	session, ok := a.sessions[id]
 	if !ok || !a.now().Before(session.expires) {
 		delete(a.sessions, id)
+		if ok && session.persistent {
+			a.persistLocked()
+		}
 		return [32]byte{}, adminSession{}, false
 	}
 	return id, session, true
@@ -287,7 +404,12 @@ func (a *adminAuth) session(r *http.Request) ([32]byte, adminSession, bool) {
 func (a *adminAuth) removeSession(id [32]byte) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	delete(a.sessions, id)
+	if session, ok := a.sessions[id]; ok {
+		delete(a.sessions, id)
+		if session.persistent {
+			a.persistLocked()
+		}
+	}
 }
 
 func (a *adminAuth) cookieName(kind string) string {

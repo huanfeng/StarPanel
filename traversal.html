@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>STUN 穿透 · EasyPanel</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="stylesheet" href="/console.css">
+  <script src="/ui.js" defer></script>
+  <script src="/rules.js" defer></script>
+</head>
+<body data-feature="rules" data-mode="stun">
+  <div class="console-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-copy"><strong>EasyPanel</strong><small>家庭网络面板</small></span></a>
+      <p class="sidebar-label">管理</p>
+      <nav class="side-nav" aria-label="主导航">
+        <a class="nav-link" href="/"><span class="nav-icon overview" aria-hidden="true"></span>概览</a>
+        <a class="nav-link is-current" href="/traversal" aria-current="page"><span class="nav-icon rules" aria-hidden="true"></span>STUN 穿透</a>
+        <a class="nav-link" href="/forward"><span class="nav-icon forward" aria-hidden="true"></span>端口转发</a>
+        <a class="nav-link" href="/stun"><span class="nav-icon servers" aria-hidden="true"></span>STUN 服务器</a>
+        <a class="nav-link" href="/ddns"><span class="nav-icon ddns" aria-hidden="true"></span>DDNS</a>
+        <a class="nav-link" href="/proxy"><span class="nav-icon proxy" aria-hidden="true"></span>Web 反代</a>
+        <a class="nav-link" href="/diagnostics"><span class="nav-icon diagnostic" aria-hidden="true"></span>网络诊断</a>
+      </nav>
+      <a class="sidebar-foot" href="/logout">退出登录</a>
+    </aside>
+    <div class="console-main">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>STUN 穿透</strong></div>
+        <p class="live-pill" id="connection-status" role="status">正在连接</p>
+      </header>
+      <main class="content rules-console">
+        <header class="page-head">
+          <div><h1>STUN 穿透</h1><p>通过 STUN 获取公网映射，查看映射地址与公网连通状态。</p></div>
+          <button id="new-rule" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加穿透规则</button>
+        </header>
+        <div class="summary-grid" role="group" aria-label="穿透规则状态总览">
+          <button class="metric panel" data-overview="all" type="button" aria-pressed="true" disabled>
+            <span class="metric-label"><span class="metric-icon metric-rules" aria-hidden="true"></span>全部规则</span>
+            <strong id="total-count">—</strong><small>STUN 穿透规则</small>
+          </button>
+          <button class="metric panel" data-overview="enabled" type="button" aria-pressed="false" disabled>
+            <span class="metric-label"><span class="metric-icon metric-active" aria-hidden="true"></span>已启用</span>
+            <strong id="enabled-count">—</strong><small>正在监测的规则</small>
+          </button>
+          <button class="metric panel" data-overview="public" type="button" aria-pressed="false" disabled>
+            <span class="metric-label"><span class="metric-icon metric-public" aria-hidden="true"></span>公网连通</span>
+            <strong id="live-count">—</strong><small>已通过公网验证</small>
+          </button>
+          <button class="metric panel" data-overview="error" type="button" aria-pressed="false" disabled>
+            <span class="metric-label"><span class="metric-icon metric-error" aria-hidden="true"></span>需要关注</span>
+            <strong id="error-count">—</strong><small>规则当前异常</small>
+          </button>
+        </div>
+        <p id="notice" class="notice" role="status"></p>
+        <section class="panel rule-panel" aria-labelledby="list-title">
+          <header class="panel-heading">
+            <div class="panel-title"><h2 id="list-title">规则列表</h2><span id="filtered-count" hidden></span></div>
+            <div class="toolbar">
+              <label class="search-wrap"><span class="sr-only">搜索规则</span><input id="rule-search" type="search" placeholder="搜索名称或地址" autocomplete="off" disabled></label>
+              <label><span class="sr-only">筛选状态</span>
+                <select id="state-filter" disabled>
+                  <option value="all">全部状态</option><option value="enabled">已启用</option>
+                  <option value="public">公网连通</option><option value="observed">已发现映射</option>
+                  <option value="starting">正在启动</option>
+                  <option value="error">异常</option><option value="disabled">已停用</option>
+                </select>
+              </label>
+            </div>
+          </header>
+          <table class="rule-table" aria-label="STUN 穿透规则">
+            <thead><tr><th scope="col">规则名称</th><th scope="col">状态</th><th scope="col">本地监听 / 目标</th><th scope="col">公网映射</th><th scope="col">最近检测</th><th scope="col">操作</th></tr></thead>
+            <tbody id="rules-list"></tbody>
+          </table>
+          <div class="empty" id="empty-rules">
+            <span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+            <h3 id="empty-title">正在加载规则</h3>
+            <p id="empty-description"></p>
+            <button id="empty-action" class="primary" type="button" hidden>添加穿透规则</button>
+          </div>
+          <footer class="panel-footer" id="list-footer" hidden><span id="list-summary"></span><span id="last-sync"></span></footer>
+        </section>
+        <noscript><p class="notice error-text">规则管理需要启用浏览器的 JavaScript。</p></noscript>
+      </main>
+    </div>
+  </div>
+
+  <dialog class="drawer" id="rule-details" aria-labelledby="detail-title">
+    <div class="drawer-frame">
+      <header class="drawer-head">
+        <div><p class="drawer-context">规则详情</p><h2 id="detail-title" tabindex="-1"></h2></div>
+        <button id="close-details" class="icon-button" type="button" aria-label="关闭详情">×</button>
+      </header>
+      <div class="drawer-body">
+        <div class="dialog-tabs detail-tabs" role="group" aria-label="规则详情视图">
+          <button type="button" data-detail-pane="overview" aria-controls="detail-overview" aria-pressed="true">运行概览</button>
+          <button type="button" data-detail-pane="logs" aria-controls="detail-logs" aria-pressed="false">运行日志</button>
+        </div>
+        <div id="detail-overview">
+          <div class="detail-heading"><span id="detail-state" class="status"></span><span id="detail-kind"></span></div>
+          <section class="detail-section" aria-labelledby="endpoint-title">
+            <h3 id="endpoint-title">连接地址</h3><dl class="detail-list" id="detail-addresses"></dl>
+          </section>
+          <section class="detail-section" aria-labelledby="runtime-title">
+            <h3 id="runtime-title">运行详情</h3><dl class="detail-list" id="detail-runtime"></dl>
+          </section>
+        </div>
+        <section class="detail-section rule-logs" id="detail-logs" aria-labelledby="history-title" hidden>
+          <h3 id="history-title" class="sr-only">规则运行日志</h3>
+          <div class="logs-toolbar">
+            <label class="field"><span>级别</span><select id="log-level">
+              <option value="all">全部级别</option><option value="info">信息</option>
+              <option value="success">成功</option><option value="warn">警告</option><option value="error">错误</option>
+            </select></label>
+            <label class="field"><span>事件</span><select id="log-kind">
+              <option value="all">全部事件</option><option value="lifecycle">规则状态</option>
+              <option value="probe">连接检测</option><option value="mapping">公网映射</option>
+              <option value="verification">公网验证</option><option value="webhook">Webhook</option>
+              <option value="forwarding">转发</option><option value="gateway">网关</option>
+            </select></label>
+            <label class="field log-search"><span>搜索日志</span><input id="log-search" type="search" placeholder="例如超时或 HTTP 503" autocomplete="off"></label>
+            <button id="reload-logs" type="button">刷新</button>
+          </div>
+          <p class="help log-status" id="log-status" role="status"></p>
+          <ol class="rule-log-list" id="detail-history"></ol>
+        </section>
+        <p id="detail-notice" class="notice" role="status"></p>
+      </div>
+      <footer class="drawer-footer detail-actions">
+        <button id="delete-rule" class="danger" type="button">删除</button>
+        <button id="toggle-rule" type="button">停用</button>
+        <button id="check-rule" type="button">立即检测</button>
+        <button id="edit-rule" class="primary" type="button">编辑规则</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog class="rule-editor" id="rule-editor" aria-labelledby="editor-title">
+    <form class="editor-frame" method="post" id="rule-form">
+      <header class="drawer-head">
+        <div><p class="drawer-context">规则配置</p><h2 id="editor-title">添加穿透规则</h2></div>
+        <button id="close-editor" class="icon-button" type="button" aria-label="关闭编辑">×</button>
+      </header>
+      <div class="dialog-tabs editor-tabs" role="group" aria-label="规则配置分类">
+        <button type="button" data-editor-pane="basic" aria-controls="editor-basic" aria-pressed="true">基础与转发</button>
+        <button type="button" data-editor-pane="network" aria-controls="advanced" aria-pressed="false">网络与验证</button>
+        <button type="button" data-editor-pane="webhook" aria-controls="editor-webhook" aria-pressed="false">Webhook</button>
+      </div>
+      <div class="drawer-body edit-body">
+        <div class="editor-section-grid" id="editor-basic" data-form-pane="basic">
+          <section class="form-section" aria-labelledby="basic-title">
+            <h3 id="basic-title">基础设置</h3>
+            <div class="field"><label for="name">规则名称</label><input id="name" name="name" required maxlength="100" autocomplete="off" placeholder="例如 家庭 Web 服务"></div>
+            <input type="hidden" id="mode" name="mode" value="stun">
+            <div class="field"><label for="protocol">协议</label><select id="protocol" name="protocol"><option value="tcp">IPv4 TCP</option><option value="udp">IPv4 UDP</option></select></div>
+            <label class="check"><input type="checkbox" name="enabled" checked>启用规则</label>
+          </section>
+          <section class="form-section" aria-labelledby="routing-title">
+            <h3 id="routing-title">监听与转发</h3>
+            <div class="field">
+              <label for="listen">本地监听地址</label>
+              <input id="listen" name="listen" inputmode="url" required placeholder="192.168.1.10:18080" aria-describedby="listen-help">
+              <p class="help" id="listen-help">输入本机 IPv4 和端口。使用 0.0.0.0 时须在「网络与验证」中选择网卡。</p>
+            </div>
+            <div class="field" id="target-field"><label for="target">转发目标</label><input id="target" name="target" inputmode="url" required placeholder="127.0.0.1:8080"></div>
+            <label class="check" id="bind-only-field"><input type="checkbox" name="bind_only">仅建立 TCP 映射，由路由器转发</label>
+          </section>
+        </div>
+        <div id="advanced" class="editor-section-grid" data-form-pane="network" hidden>
+          <section class="form-section" aria-labelledby="network-title">
+            <h3 id="network-title">网卡与网关</h3>
+            <div class="field-row">
+              <div class="field"><label for="interface">网卡</label><input id="interface" name="interface" list="interface-names" placeholder="留空使用监听地址"><datalist id="interface-names"></datalist></div>
+              <div class="field" id="natpmp-field"><label for="natpmp_gateway">NAT-PMP 网关</label><input id="natpmp_gateway" name="natpmp_gateway" inputmode="decimal" placeholder="192.168.1.1"></div>
+            </div>
+            <label class="check"><input type="checkbox" name="firewall_auto">Linux 自动放行入站端口</label>
+          </section>
+          <section class="form-section" aria-labelledby="probe-title">
+            <h3 id="probe-title">检测与保活</h3>
+            <div class="field" id="stun-field"><label for="stun_servers">STUN 服务器</label><textarea id="stun_servers" name="stun_servers" rows="2" placeholder="每行一个主机:端口" spellcheck="false"></textarea><p class="help">留空时跟随 <a href="/stun" target="_blank" rel="noopener">全局 STUN 列表</a>。</p></div>
+            <div class="field-row">
+              <div class="field" id="keepalive-field"><label for="keepalive_url">TCP 保活 URL</label><input id="keepalive_url" name="keepalive_url" type="url" placeholder="留空使用默认地址"></div>
+              <div class="field"><label for="interval_seconds">检测间隔（秒）</label><input id="interval_seconds" name="interval_seconds" type="number" min="5" max="300" step="1" value="15" required></div>
+            </div>
+          </section>
+          <section class="form-section editor-full" id="delivery-section" aria-labelledby="delivery-title">
+            <h3 id="delivery-title">HTTPS 与公网验证</h3>
+            <div class="field-row" id="tls-fields">
+              <div class="field"><label for="tls_cert">TLS 证书路径</label><input id="tls_cert" name="tls_cert" placeholder="fullchain.pem"></div>
+              <div class="field"><label for="tls_key">TLS 私钥路径</label><input id="tls_key" name="tls_key" placeholder="privkey.pem"></div>
+            </div>
+            <div class="field" id="verify-field"><label for="verify_url">公网验证服务</label><input id="verify_url" name="verify_url" type="url" placeholder="https://probe.example.com:9443/verify"></div>
+            <div class="field" id="host-field"><label for="public_host">公开 HTTPS 域名</label><input id="public_host" name="public_host" placeholder="home.example.com"><p class="help">域名须与 TLS 证书一致。留空时验证 TCP 入站。</p></div>
+            <label class="check" id="verify-disabled-field"><input type="checkbox" name="verify_disabled">暂停公网验证及依赖公网验证的 Webhook</label>
+          </section>
+        </div>
+        <div id="editor-webhook" data-form-pane="webhook" hidden>
+          <section class="form-section webhook-config" id="webhook-field" aria-labelledby="webhook-title">
+            <div class="field">
+              <h3 id="webhook-title"><label for="webhook_url">Webhook 请求地址</label></h3>
+              <input id="webhook_url" name="webhook_url" inputmode="url" maxlength="4096" placeholder="https://updates.example.com/api/set">
+              <p class="help">留空停用。地址、请求体和自定义请求头可使用 <code>#{ip}</code>、<code>#{port}</code>、<code>#{address}</code>、<code>#{rule_id}</code>、<code>#{rule_name}</code>、<code>#{protocol}</code> 和 <code>#{event}</code>。</p>
+            </div>
+            <div class="field" id="webhook-method-field">
+              <label for="webhook_method">请求方式</label>
+              <select id="webhook_method" name="webhook_method">
+                <option value="POST">POST</option><option value="GET">GET</option><option value="PUT">PUT</option>
+                <option value="PATCH">PATCH</option><option value="DELETE">DELETE</option><option value="HEAD">HEAD</option>
+                <option value="OPTIONS">OPTIONS</option><option value="">POST · 默认事件 JSON</option>
+              </select>
+            </div>
+            <p class="help" id="webhook-legacy" hidden>使用内置 JSON 格式和进程级认证。选择自定义请求方式可配置模板和重试。</p>
+            <details class="webhook-test" id="webhook-test-section" hidden>
+              <summary>测试发送</summary>
+              <div class="webhook-test-body">
+                <p class="help">使用当前表单发送一次真实请求，接收端可能执行相应操作。测试不保存规则，也不会自动重试。</p>
+                <div class="webhook-test-controls">
+                  <div class="field">
+                    <label for="webhook-test-endpoint">模板用 IP 和端口</label>
+                    <input id="webhook-test-endpoint" inputmode="url" maxlength="96" placeholder="198.51.100.1:12345" aria-describedby="webhook-test-endpoint-help">
+                    <p class="help" id="webhook-test-endpoint-help">已有公网映射时会预填。使用映射变量时可输入其它 IP 和端口，IPv6 示例为 <code>[2001:db8::1]:12345</code>。</p>
+                  </div>
+                  <button id="test-webhook" type="button">发送测试请求</button>
+                </div>
+                <p id="webhook-test-result" class="webhook-test-result" role="status" aria-live="polite"></p>
+              </div>
+            </details>
+            <div class="webhook-options editor-section-grid" id="webhook-options" hidden>
+              <section class="form-section" aria-labelledby="webhook-request-title">
+                <h3 id="webhook-request-title">请求内容</h3>
+                <div class="field">
+                  <label for="webhook_trigger">触发条件</label>
+                  <select id="webhook_trigger" name="webhook_trigger">
+                    <option value="verified">通过公网验证</option><option value="mapped">获得 STUN 公网映射</option>
+                  </select>
+                  <p class="help" id="webhook-help"></p>
+                </div>
+                <div class="field" id="webhook-body-field">
+                  <label for="webhook_body">请求体</label>
+                  <textarea id="webhook_body" name="webhook_body" rows="4" spellcheck="false" placeholder='{&quot;target&quot;:&quot;https://host.example.com:#{port}&quot;}'></textarea>
+                </div>
+                <div class="field">
+                  <label for="webhook_bearer_token">Bearer Token</label>
+                  <input id="webhook_bearer_token" name="webhook_bearer_token" type="password" autocomplete="new-password" maxlength="2055" placeholder="可选">
+                  <label id="webhook-clear-token" class="check" hidden><input type="checkbox" name="webhook_clear_token">清除已保存的 Token</label>
+                </div>
+                <div class="field">
+                  <label for="webhook_headers">自定义请求头</label>
+                  <textarea id="webhook_headers" name="webhook_headers" rows="2" spellcheck="false" placeholder="每行一个，例如 Content-Type: application/json"></textarea>
+                  <p class="help" id="webhook-header-status">新输入会替换已保存的请求头。</p>
+                  <label id="webhook-clear-headers" class="check" hidden><input type="checkbox" name="webhook_clear_headers">清除已保存的请求头</label>
+                </div>
+              </section>
+              <section class="form-section" aria-labelledby="webhook-policy-title">
+                <h3 id="webhook-policy-title">响应与重试</h3>
+                <div class="field-row">
+                  <div class="field"><label for="webhook_timeout_seconds">单次超时（秒）</label><input id="webhook_timeout_seconds" name="webhook_timeout_seconds" type="number" min="1" max="60" step="1" value="8"></div>
+                  <div class="field">
+                    <label for="webhook_retry_strategy">重试策略</label>
+                    <select id="webhook_retry_strategy" name="webhook_retry_strategy"><option value="fixed">固定间隔</option><option value="exponential">指数退避</option></select>
+                  </div>
+                </div>
+                <div class="field-row">
+                  <div class="field"><label for="webhook_retries">失败后重试次数</label><input id="webhook_retries" name="webhook_retries" type="number" min="0" max="5" step="1" value="0"></div>
+                  <div class="field"><label for="webhook_retry_interval_seconds">重试间隔（秒）</label><input id="webhook_retry_interval_seconds" name="webhook_retry_interval_seconds" type="number" min="1" max="300" step="1" value="5"></div>
+                </div>
+                <div class="field">
+                  <label for="webhook_success_statuses">成功状态码</label>
+                  <input id="webhook_success_statuses" name="webhook_success_statuses" maxlength="120" placeholder="默认 2xx，例如 200,204">
+                  <p class="help">用逗号分隔状态码或状态码组，例如 <code>200,204</code> 或 <code>2xx</code>。</p>
+                </div>
+                <div class="field" id="webhook-success-field">
+                  <label for="webhook_success_contains">成功响应关键字</label>
+                  <input id="webhook_success_contains" name="webhook_success_contains" maxlength="1024" placeholder="例如 success">
+                  <p class="help">填写后，响应状态码符合要求且响应体包含该字符串时才算成功。匹配区分大小写。</p>
+                </div>
+              </section>
+            </div>
+          </section>
+        </div>
+      </div>
+      <footer class="drawer-footer">
+        <p id="form-error" class="error-text" role="alert"></p>
+        <button id="cancel-editor" type="button">取消</button>
+        <button id="save-rule" class="primary" type="submit" disabled>保存规则</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog class="confirmation" id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <form method="dialog">
+      <h2 id="delete-title">删除规则</h2>
+      <p id="delete-description"></p>
+      <div class="drawer-footer">
+        <button value="cancel" autofocus>取消</button>
+        <button class="danger primary" value="delete">删除规则</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -677,3 +677,81 @@ html[data-feature-off] .live-pill { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .feature-switch, .feature-switch::after { transition: none; }
 }
+.access-checks { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.access-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 550; cursor: pointer; }
+.access-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent, currentColor); }
+
+/* 概览 / 端口转发 导航图标 */
+.nav-icon.overview { border: 1.5px solid currentColor; border-radius: 4px; }
+.nav-icon.overview::before { content: ""; position: absolute; left: 2.5px; right: 2.5px; top: 2.5px; height: 4px; border: 1px solid currentColor; border-radius: 1px; }
+.nav-icon.overview::after { content: ""; position: absolute; left: 2.5px; right: 2.5px; bottom: 2.5px; height: 1.5px; background: currentColor; }
+.nav-icon.forward { border: 1.5px solid currentColor; border-radius: 4px; }
+.nav-icon.forward::before { content: ""; position: absolute; left: 2.5px; right: 3px; top: 50%; height: 1.5px; margin-top: -.75px; background: currentColor; }
+.nav-icon.forward::after { content: ""; position: absolute; right: 2px; top: 50%; width: 4px; height: 4px; margin-top: -2.5px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+
+/* ---------- 概览页 ---------- */
+.overview-console { display: grid; gap: 18px; align-content: start; }
+.overview-console .page-head { margin-bottom: 0; }
+.ov-attention { padding: 14px 18px; border-left: 4px solid var(--line); }
+.ov-attention[data-state="ok"] { border-left-color: var(--good); background: linear-gradient(90deg, var(--good-bg), var(--surface) 55%); }
+.ov-attention[data-state="warn"] { border-left-color: var(--error); background: linear-gradient(90deg, var(--error-bg), var(--surface) 55%); }
+.ov-attention-head { display: flex; align-items: center; gap: 10px; }
+.ov-attention-head h2 { font-size: 15px; }
+.ov-attention-mark { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.ov-attention[data-state="ok"] .ov-attention-mark { background: var(--good); }
+.ov-attention[data-state="warn"] .ov-attention-mark { background: var(--error); }
+.ov-attention[data-state="warn"] .ov-attention-head h2 { color: var(--error); }
+.ov-attention-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; }
+.ov-attention-list li { overflow-wrap: anywhere; }
+.ov-attention-list a { color: var(--error); font-weight: 550; }
+.ov-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 18px; margin: 0; padding: 4px 18px 14px; }
+.ov-facts div { min-width: 0; }
+.ov-facts dt { color: var(--muted); font-size: 12px; }
+.ov-facts dd { margin-top: 2px; font-weight: 550; overflow-wrap: anywhere; }
+.ov-features { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 12px 18px 16px; border-top: 1px solid var(--line); }
+.ov-feature { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--text); font-size: 13px; text-decoration: none; }
+.ov-feature:hover { border-color: #bcc9db; }
+.ov-feature-dot { width: 8px; height: 8px; border-radius: 50%; background: #8493a8; }
+.ov-feature.is-on .ov-feature-dot { background: #1a9b6a; }
+.ov-feature-state { color: var(--muted); font-size: 12px; }
+.ov-feature.is-on .ov-feature-state { color: var(--good); }
+.ov-feature.is-off { color: var(--muted); }
+.ov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 16px; align-items: start; }
+.ov-card { display: grid; gap: 4px; padding-bottom: 14px; }
+.ov-card[data-state="alert"] { border-color: color-mix(in srgb, var(--error) 45%, var(--line)); }
+.ov-card[data-state="off"] { background: var(--raised); }
+.ov-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 18px 0; }
+.ov-card-head h2 { font-size: 16px; }
+.ov-card-head h2 a { color: var(--text); text-decoration: none; }
+.ov-card-head h2 a::after { content: " ›"; color: var(--muted); }
+.ov-card-head h2 a:hover { color: var(--accent-hover); text-decoration: underline; }
+.ov-alert { padding: 2px 9px; border-radius: 999px; background: var(--error); color: #fff; font-size: 12px; font-weight: 650; white-space: nowrap; }
+.ov-card-sub { padding: 0 18px; color: var(--muted); font-size: 12px; }
+.ov-card-body { display: grid; gap: 8px; padding: 8px 18px 0; min-width: 0; }
+.ov-loading { color: var(--muted); font-size: 13px; }
+.ov-items { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
+.ov-item { display: grid; gap: 3px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.ov-item[data-phase="error"] { border-color: color-mix(in srgb, var(--error) 50%, var(--line)); background: var(--error-bg); }
+.ov-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.ov-item-name { min-width: 0; overflow-wrap: anywhere; }
+.ov-item-head .status { margin-left: auto; }
+.ov-item-detail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; font-size: 13px; }
+.ov-dim { color: var(--muted); font-size: 12px; }
+.ov-arrow { color: var(--muted); }
+.ov-domains { overflow-wrap: anywhere; }
+.ov-error { margin: 2px 0 0; color: var(--error); font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
+.ov-countdown { font-size: 13px; font-variant-numeric: tabular-nums; }
+.ov-countdown.is-warn { padding: 0 7px; border-radius: 999px; background: var(--warn-bg); color: var(--warn); }
+.ov-guide { display: grid; justify-items: start; gap: 6px; padding: 10px 2px; }
+.ov-guide p { color: var(--muted); font-size: 13px; }
+.ov-guide-link { font-weight: 600; }
+.ov-more { font-size: 13px; }
+@media (max-width: 900px) { .ov-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 530px) {
+  .ov-facts, .ov-features, .ov-attention { padding-inline: 12px; }
+  .ov-card-head, .ov-card-sub, .ov-card-body { padding-inline: 12px; }
+}
+@media (prefers-color-scheme: dark) {
+  .ov-feature:hover { border-color: #455981; }
+  .ov-alert { background: #a5293e; }
+}

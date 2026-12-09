@@ -12,7 +12,12 @@ const deletion = byID("delete-dialog");
 const search = byID("rule-search");
 const stateFilter = byID("state-filter");
 const overviewButtons = [...document.querySelectorAll("[data-overview]")];
-const modeButtons = [...document.querySelectorAll("[data-mode]")];
+// 页面类型由 <body data-mode="stun|forward"> 决定：本页只管理这一类规则。
+const pageMode = document.body.dataset.mode === "forward" ? "forward" : "stun";
+const isForward = pageMode === "forward";
+const pageText = isForward
+  ? { noun: "转发规则", emptyHint: "添加端口转发规则，把本机端口转发到内网目标。", tab: "网络", tls: "HTTPS 证书" }
+  : { noun: "穿透规则", emptyHint: "添加 STUN 穿透规则，获取公网映射并检测连通性。", tab: "网络与验证", tls: "HTTPS 与公网验证" };
 const editorTabs = [...document.querySelectorAll("[data-editor-pane]")];
 const detailTabs = [...document.querySelectorAll("[data-detail-pane]")];
 const rows = new Map();
@@ -66,7 +71,6 @@ let logsRequest = null;
 let logsUpdatedAt = 0;
 let logsError = "";
 let editorTrigger = null;
-let mode = "all";
 let lastSync = "";
 let offline = false;
 
@@ -138,11 +142,12 @@ function createRuleRow(id) {
   actions.append(check, open);
   const type = element("span", "rule-type");
   type.append(kind, protocol);
-  for (const children of [[name, type], [state], [local, target], [mapped], [date], [actions]]) {
-    row.insertCell().append(...children);
-  }
+  const groups = [[name, type], [state], [local, target]];
+  if (!isForward) groups.push([mapped]);
+  groups.push([date], [actions]);
+  for (const children of groups) row.insertCell().append(...children);
   row.cells[2].dataset.caption = "本地监听 / 目标";
-  row.cells[3].dataset.caption = "公网映射";
+  if (!isForward) row.cells[3].dataset.caption = "公网映射";
   return { row, name, kind, protocol, phase, enabled, local, target, mapped, date, open, check };
 }
 
@@ -209,25 +214,27 @@ function matchesState(entry, state) {
 function updateList() {
   const query = search.value.trim().toLowerCase();
   const state = stateFilter.value;
-  const counts = { total: entries.size, enabled: 0, public: 0, error: 0 };
+  const counts = { total: 0, enabled: 0, live: 0, error: 0 };
   let visible = 0;
   for (const [id, item] of rows) {
-    if (!entries.has(id)) {
+    if (entries.get(id)?.rule.mode !== pageMode) {
       item.row.remove();
       rows.delete(id);
     }
   }
   for (const [id, entry] of entries) {
+    if (entry.rule.mode !== pageMode) continue;
     if (!rows.has(id)) {
       const item = createRuleRow(id);
       rows.set(id, item);
       list.append(item.row);
     }
-    for (const metric of ["enabled", "public", "error"]) {
-      if (matchesState(entry, metric)) counts[metric]++;
+    counts.total++;
+    for (const metric of ["enabled", "live", "error"]) {
+      if (matchesState(entry, metric === "live" ? (isForward ? "local" : "public") : metric)) counts[metric]++;
     }
     const { rule, status = {} } = entry;
-    const match = (mode === "all" || rule.mode === mode) && matchesState(entry, state) &&
+    const match = matchesState(entry, state) &&
       (!query || [rule.name, rule.listen, rule.target, status.local, status.mapped].some(value => value?.toLowerCase().includes(query)));
     const row = rows.get(id);
     row.row.hidden = !match;
@@ -241,16 +248,12 @@ function updateList() {
     button.disabled = !token;
     button.setAttribute("aria-pressed", String(button.dataset.overview === state));
   }
-  for (const button of modeButtons) {
-    button.disabled = !token;
-    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
-  }
   search.disabled = stateFilter.disabled = byID("new-rule").disabled = !token;
   byID("empty-rules").hidden = visible !== 0;
   byID("filtered-count").hidden = !token;
   setText(byID("filtered-count"), String(visible));
   byID("list-footer").hidden = !token;
-  setText(byID("list-summary"), `显示 ${visible} 条 · 共 ${entries.size} 条`);
+  setText(byID("list-summary"), `显示 ${visible} 条 · 共 ${counts.total} 条`);
   setText(byID("last-sync"), lastSync ? "已同步 " + lastSync : "");
   if (!visible) updateEmpty();
   save.disabled = !token || editorSaving || editingID !== null && active.has(editingID);
@@ -259,18 +262,23 @@ function updateList() {
   if (details.open) updateDetails();
 }
 
+function ownCount() {
+  return [...entries.values()].filter((entry) => entry.rule.mode === pageMode).length;
+}
+
 function updateEmpty() {
   const action = byID("empty-action");
   action.hidden = !token && !offline;
-  action.classList.toggle("primary", Boolean(token) && entries.size === 0);
+  const total = ownCount();
+  action.classList.toggle("primary", Boolean(token) && total === 0);
   if (!token) {
     setText(byID("empty-title"), offline ? "暂时无法读取规则" : "正在加载规则");
     setText(byID("empty-description"), offline ? "管理服务连接中断，页面会自动重试。" : "");
     setText(action, "立即重试");
-  } else if (entries.size === 0) {
-    setText(byID("empty-title"), "还没有规则");
-    setText(byID("empty-description"), "添加 STUN 穿透或端口转发规则以开始使用。");
-    setText(action, "添加规则");
+  } else if (total === 0) {
+    setText(byID("empty-title"), "还没有" + pageText.noun);
+    setText(byID("empty-description"), pageText.emptyHint);
+    setText(action, "添加" + pageText.noun);
   } else {
     setText(byID("empty-title"), "没有符合条件的规则");
     setText(byID("empty-description"), "试试其他关键词或清除当前筛选。");
@@ -418,7 +426,7 @@ function updateDetails() {
     ]);
   });
   const runtime = [
-    ["验证", status.verification || "—"], ["网卡", status.network || rule.interface], ["探测服务器", status.observer],
+    ...(isForward ? [] : [["验证", status.verification || "—"]]), ["网卡", status.network || rule.interface], ["探测服务器", status.observer],
     ["保活", status.keepalive], ["NAT-PMP 网关", status.gateway || rule.natpmp_gateway],
     ["Webhook", status.webhook || (rule.webhook_url && (rule.webhook_trigger === "mapped" ? "等待 STUN 公网映射" : "等待公网验证"))],
     ["错误", status.error],
@@ -498,13 +506,15 @@ function control(name) {
 }
 
 function fieldState() {
-  const stun = control("mode").value === "stun";
+  const stun = !isForward;
   const tcp = control("protocol").value === "tcp";
   const bindOnly = stun && tcp && control("bind_only").checked;
   byID("bind-only-field").hidden = !stun || !tcp;
   byID("target-field").hidden = bindOnly;
   control("target").required = !bindOnly;
   control("target").disabled = bindOnly;
+  byID("natpmp-field").hidden = !stun;
+  control("natpmp_gateway").disabled = !stun;
   byID("stun-field").hidden = !stun;
   control("stun_servers").disabled = !stun;
   byID("keepalive-field").hidden = !stun || !tcp;
@@ -588,7 +598,7 @@ function showEditor(rule, trigger) {
   ++editorSession;
   editingID = rule?.id ?? null;
   for (const name of textFields) {
-    control(name).value = rule?.[name] || (name === "protocol" ? "tcp" : name === "mode" ? "stun" : "");
+    control(name).value = rule?.[name] || (name === "protocol" ? "tcp" : name === "mode" ? pageMode : "");
   }
   for (const name of ["bind_only", "firewall_auto", "verify_disabled"]) {
     control(name).checked = Boolean(rule?.[name]);
@@ -602,7 +612,7 @@ function showEditor(rule, trigger) {
   setTestResult("");
   showEditorPane("basic");
   setText(byID("form-error"), "");
-  setText(byID("editor-title"), rule ? "编辑规则" : "添加规则");
+  setText(byID("editor-title"), (rule ? "编辑" : "添加") + pageText.noun);
   fieldState();
   updateList();
   editor.showModal();
@@ -639,6 +649,7 @@ function ruleFromForm() {
     const input = control(name);
     rule[name] = input.disabled ? "" : input.value.trim();
   }
+  rule.mode = pageMode;
   rule.enabled = control("enabled").checked;
   rule.bind_only = rule.mode === "stun" && rule.protocol === "tcp" && control("bind_only").checked;
   rule.firewall_auto = control("firewall_auto").checked;
@@ -648,7 +659,7 @@ function ruleFromForm() {
 
   const listen = endpoint(rule.listen);
   if (!rule.name) throw new Error("请输入规则名称。");
-  if (!listen || !ipv4(listen.host)) throw new Error("穿透监听地址须为 IPv4:端口。");
+  if (!listen || !ipv4(listen.host)) throw new Error("监听地址须为 IPv4:端口。");
   if (listen.host === "0.0.0.0" && !rule.interface) throw new Error("监听 0.0.0.0 时请选择网卡。");
   if (listen.port === 0 && rule.bind_only) throw new Error("仅建立 TCP 映射需要使用固定端口。");
   if (!rule.bind_only && !endpoint(rule.target)?.port) throw new Error("请输入有效的转发目标 host:port。");
@@ -899,7 +910,6 @@ byID("reload-logs").addEventListener("click", () => refreshLogs(true));
 function resetFilters() {
   search.value = "";
   stateFilter.value = "all";
-  mode = "all";
 }
 
 search.addEventListener("input", updateList);
@@ -910,15 +920,9 @@ for (const button of overviewButtons) {
     updateList();
   });
 }
-for (const button of modeButtons) {
-  button.addEventListener("click", () => {
-    mode = button.dataset.mode;
-    updateList();
-  });
-}
 byID("empty-action").addEventListener("click", (event) => {
   if (!token) refresh();
-  else if (entries.size === 0) showEditor(null, event.currentTarget);
+  else if (ownCount() === 0) showEditor(null, event.currentTarget);
   else {
     resetFilters();
     updateList();
@@ -957,6 +961,12 @@ deletion.addEventListener("close", () => {
   if (deletion.returnValue === "delete") runAction(selectedID, "delete");
   else if (details.open) byID("delete-rule").focus();
 });
+
+if (isForward) {
+  setText(editorTabs.find((tab) => tab.dataset.editorPane === "network"), pageText.tab);
+  setText(byID("delivery-title"), pageText.tls);
+  setText(byID("probe-title"), "检测间隔");
+}
 
 // 先等功能开关状态：功能关闭时不启动轮询（ui.js 不可用时直接启动）。
 (window.EasyUI?.ready ?? Promise.resolve()).then(() => {
