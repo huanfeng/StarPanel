@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Web 反代 · EasyPanel</title>
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="stylesheet" href="/console.css">
-  <script src="/ui.js" defer></script>
+  <script src="/ui.js"></script>
   <script src="/proxy.js" defer></script>
 </head>
 <body data-feature="proxy">
@@ -35,6 +36,8 @@
           <div><h1>Web 反代</h1><p>按域名与路径把 HTTP/HTTPS 请求转发到内网服务，可配置证书、访问控制与请求头改写。</p></div>
           <button id="new-site" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加站点</button>
         </header>
+        <section class="feature-bar" data-feature-bar="proxy" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>Web 反代</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="Web 反代功能开关" disabled></button></section>
+        <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>Web 反代当前已关闭</h3><p>此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
         <p id="notice" class="notice" role="status"></p>
 
         <section class="panel" aria-labelledby="settings-title">
@@ -94,6 +97,8 @@
           <footer class="panel-footer" id="list-footer" hidden><span id="list-summary"></span><span id="last-sync"></span></footer>
         </section>
         <section class="acme-block" data-feature-section="acme" aria-label="ACME 自动证书">
+          <section class="feature-bar" data-feature-bar="acme" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>ACME 自动证书</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="ACME 自动证书功能开关" disabled></button></section>
+          <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>ACME 自动证书当前已关闭</h3><p>此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
           <p id="acme-notice" class="notice" role="status"></p>
 
           <section class="panel" aria-labelledby="acme-settings-title">

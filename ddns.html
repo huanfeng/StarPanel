@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>DDNS · EasyPanel</title>
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="stylesheet" href="/console.css">
-  <script src="/ui.js" defer></script>
+  <script src="/ui.js"></script>
   <script src="/ddns.js" defer></script>
 </head>
 <body data-feature="ddns">
@@ -35,6 +36,8 @@
           <div><h1>DDNS</h1><p>定时获取本机公网 IP，并更新到 Cloudflare 或通过 Webhook 通知其它服务。</p></div>
           <button id="new-task" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加任务</button>
         </header>
+        <section class="feature-bar" data-feature-bar="ddns" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>DDNS</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="DDNS功能开关" disabled></button></section>
+        <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>DDNS当前已关闭</h3><p>此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
         <p id="notice" class="notice" role="status"></p>
         <section class="panel" aria-labelledby="list-title">
           <header class="panel-heading">

@@ -642,8 +642,13 @@ dialog.ui-confirm p { margin: 0 0 16px; color: var(--muted); overflow-wrap: anyw
 /* ---------- 功能开关条 / 关闭态 / 导航标记 ---------- */
 .feature-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 18px; padding: 10px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
 .feature-bar-copy { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
-.feature-bar-state { color: var(--good); font-size: 13px; font-weight: 550; }
-.feature-bar[data-state="off"] .feature-bar-state { color: var(--muted); }
+.feature-bar-state { min-width: 6em; color: var(--good); font-size: 13px; font-weight: 550; }
+.feature-bar { min-height: 52px; }
+:is(html[data-on~="rules"] [data-feature-bar="rules"], html[data-on~="ddns"] [data-feature-bar="ddns"], html[data-on~="proxy"] [data-feature-bar="proxy"], html[data-on~="acme"] [data-feature-bar="acme"]) .feature-bar-state::before { content: "已开启"; }
+:is(html[data-off~="rules"] [data-feature-bar="rules"], html[data-off~="ddns"] [data-feature-bar="ddns"], html[data-off~="proxy"] [data-feature-bar="proxy"], html[data-off~="acme"] [data-feature-bar="acme"]) .feature-bar-state { color: var(--muted); }
+:is(html[data-off~="rules"] [data-feature-bar="rules"], html[data-off~="ddns"] [data-feature-bar="ddns"], html[data-off~="proxy"] [data-feature-bar="proxy"], html[data-off~="acme"] [data-feature-bar="acme"]) .feature-bar-state::before { content: "已关闭 · 不占用资源"; }
+:is(html[data-on~="rules"] [data-feature-bar="rules"], html[data-on~="ddns"] [data-feature-bar="ddns"], html[data-on~="proxy"] [data-feature-bar="proxy"], html[data-on~="acme"] [data-feature-bar="acme"]) .feature-switch { background: var(--accent); }
+:is(html[data-on~="rules"] [data-feature-bar="rules"], html[data-on~="ddns"] [data-feature-bar="ddns"], html[data-on~="proxy"] [data-feature-bar="proxy"], html[data-on~="acme"] [data-feature-bar="acme"]) .feature-switch::after { left: 22px; }
 .feature-bar-error { order: 3; flex: 1 0 100%; margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--error-bg); color: var(--error); font-size: 13px; overflow-wrap: anywhere; }
 .feature-switch { position: relative; flex: none; width: 46px; min-height: 28px; padding: 0; border: 0; border-radius: 999px; background: #64748b; transition: background .15s; }
 .feature-switch::after { content: ""; position: absolute; top: 4px; left: 4px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; }
@@ -654,6 +659,9 @@ dialog.ui-confirm p { margin: 0 0 16px; color: var(--muted); overflow-wrap: anyw
 .feature-off-state h3 { font-size: 16px; margin-top: 4px; }
 .feature-off-state p { max-width: 460px; font-size: 13px; color: var(--muted); }
 .feature-off-state button { margin-top: 7px; }
+.feature-off-state[data-static] { display: none; }
+html[data-feature-off] main.content > .feature-off-state[data-static], [data-feature-section][data-feature-off] > .feature-off-state[data-static], html[data-off~="acme"] [data-feature-section="acme"] > .feature-off-state[data-static] { display: grid; }
+html[data-off~="acme"] [data-feature-section="acme"] > :not(.feature-bar):not(.feature-off-state) { display: none !important; }
 html[data-feature-off] main.content > :not(.page-head):not(.feature-bar):not(.feature-off-state) { display: none !important; }
 html[data-feature-off] main.content > .page-head button { display: none; }
 html[data-feature-off] .live-pill { display: none; }
@@ -661,13 +669,13 @@ html[data-feature-off] .live-pill { display: none; }
 [data-feature-section] > .feature-bar { margin-top: 18px; }
 .acme-certs-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .acme-token-clear { margin-top: 6px; }
-.nav-state { flex: none; margin-left: auto; }
-.nav-state.is-on { width: 7px; height: 7px; border-radius: 50%; background: #5fd0a0; }
-.nav-state.is-off { padding: 0 6px; border: 1px solid #4a5f85; border-radius: 999px; font-size: 11px; line-height: 17px; font-weight: 550; color: #9fb0cc; }
-.nav-link.is-feature-off:not(.is-current) { opacity: .62; }
-.nav-link.is-feature-off:hover { opacity: 1; }
+/* 导航状态点：由 html[data-on / data-off] 驱动，首帧即位，不依赖异步插入 DOM。 */
+:is(html[data-on~="rules"] :is(.nav-link[href="/traversal"], .nav-link[href="/forward"]), html[data-on~="ddns"] .nav-link[href="/ddns"], html[data-on~="proxy"] .nav-link[href="/proxy"])::after { content: ""; flex: none; margin-left: auto; width: 7px; height: 7px; border-radius: 50%; background: #5fd0a0; }
+:is(html[data-off~="rules"] :is(.nav-link[href="/traversal"], .nav-link[href="/forward"]), html[data-off~="ddns"] .nav-link[href="/ddns"], html[data-off~="proxy"] .nav-link[href="/proxy"])::after { content: "关"; flex: none; margin-left: auto; padding: 0 6px; border: 1px solid #4a5f85; border-radius: 999px; font-size: 11px; line-height: 17px; font-weight: 550; color: #9fb0cc; }
+:is(html[data-off~="rules"] :is(.nav-link[href="/traversal"], .nav-link[href="/forward"]), html[data-off~="ddns"] .nav-link[href="/ddns"], html[data-off~="proxy"] .nav-link[href="/proxy"]):not(.is-current) { opacity: .62; }
+:is(html[data-off~="rules"] :is(.nav-link[href="/traversal"], .nav-link[href="/forward"]), html[data-off~="ddns"] .nav-link[href="/ddns"], html[data-off~="proxy"] .nav-link[href="/proxy"]):hover { opacity: 1; }
 @media (max-width: 530px) {
-  .nav-state { margin-left: 2px; }
+  .nav-link::after { margin-left: 2px !important; }
   .feature-bar { padding-inline: 12px; }
   .feature-off-state { padding-block: 28px; }
 }
@@ -755,3 +763,22 @@ html[data-feature-off] .live-pill { display: none; }
   .ov-feature:hover { border-color: #455981; }
   .ov-alert { background: #a5293e; }
 }
+
+
+/* ---------- 跨页导航：View Transitions（不支持的浏览器忽略这些规则，退化为普通导航） ----------
+   侧栏与顶栏各自成组，跨页时保持不动、只让主内容淡入；旧页面在新页面首帧就绪前一直保持显示，不出现空白帧。 */
+@view-transition { navigation: auto; }
+.sidebar { view-transition-name: sidebar; }
+.topbar { view-transition-name: topbar; }
+::view-transition-group(root) { animation-duration: .16s; }
+::view-transition-old(root) { animation-duration: .12s; }
+::view-transition-new(root) { animation-duration: .16s; }
+@media (prefers-reduced-motion: reduce) {
+  @view-transition { navigation: none; }
+}
+
+/* ---------- 首帧占位：数据到达前预留与最终一致的高度，避免内容整体下移 ---------- */
+.ov-features { min-height: 59px; }
+.ov-card:has(.ov-loading) { min-height: 156px; }
+#tcp-effective:empty { min-height: 54px; }
+#udp-effective:empty { min-height: 84px; }

@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>STUN 穿透 · EasyPanel</title>
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="stylesheet" href="/console.css">
-  <script src="/ui.js" defer></script>
+  <script src="/ui.js"></script>
   <script src="/rules.js" defer></script>
 </head>
 <body data-feature="rules" data-mode="stun">
@@ -35,6 +36,8 @@
           <div><h1>STUN 穿透</h1><p>通过 STUN 获取公网映射，查看映射地址与公网连通状态。</p></div>
           <button id="new-rule" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加穿透规则</button>
         </header>
+        <section class="feature-bar" data-feature-bar="rules" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>穿透与转发</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="穿透与转发功能开关" disabled></button></section>
+        <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>穿透与转发当前已关闭</h3><p>此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
         <div class="summary-grid" role="group" aria-label="穿透规则状态总览">
           <button class="metric panel" data-overview="all" type="button" aria-pressed="true" disabled>
             <span class="metric-label"><span class="metric-icon metric-rules" aria-hidden="true"></span>全部规则</span>

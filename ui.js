@@ -662,13 +662,18 @@
   }
 
   // ---------------------------------------------------------------- 功能开关
-  // 数据来自 /api/features。页面 <body data-feature="rules|ddns|proxy"> 时在 main.content 注入开关条；
-  // 页面内的 <section data-feature-section="acme"> 区块会在区块顶部注入各自的小开关条，
-  // 关闭时只隐藏该区块的内容（不影响整页）。所有页面的侧边栏导航按开关状态加标记。
-  // 整页关闭时设置 html[data-feature-off]，区块关闭时设置 section[data-feature-off]，
-  // 由 CSS 隐藏内容，并暴露 EasyUI.featureOff / EasyUI.isFeatureOff(name) / EasyUI.ready 供页面脚本停止轮询。
+  // 数据来自 /api/features。本脚本以同步 <script src> 放在 <head> 中，保证首次绘制前就已就绪：
+  //   1. 立刻（不等 DOM）按 localStorage 里上次的结果设置 <html data-on / data-off / data-feature-off>，
+  //      导航状态点、关闭态隐藏都由 CSS 依据这些属性完成，首帧即与最终状态一致；
+  //   2. 同时马上发出 /api/features 请求，DOM 就绪且数据到达后再校正并缓存。
+  // 开关条与关闭空态的骨架直接写在各页 HTML 里（占位、尺寸稳定），这里只负责填充与绑定事件。
+  // 页面 <body data-feature="rules|ddns|proxy">：整页关闭时设置 html[data-feature-off]；
+  // <section data-feature-section="acme"> 区块关闭时设置 section[data-feature-off]。
+  // 暴露 EasyUI.featureOff / EasyUI.isFeatureOff(name) / EasyUI.ready 供页面脚本停止轮询。
   const FEATURE_LINKS = { "/traversal": "rules", "/forward": "rules", "/ddns": "ddns", "/proxy": "proxy" };
-  const pageFeature = document.body?.dataset.feature || "";
+  const CACHE_KEY = "easypanel.features";
+  const root = document.documentElement;
+  let pageFeature = FEATURE_LINKS[location.pathname.replace(/\/+$/, "") || "/"] || "";
   let features = null;
   let featuresCsrf = "";
   const forcedOff = new Set(); // 页面脚本从 API 的 disabled:true 得知已关闭的功能
@@ -677,30 +682,53 @@
   const featureEntry = (name) => features?.find((item) => item.name === name) || null;
   const isFeatureOff = (name = pageFeature) => forcedOff.has(name) || (name !== "" && featureEntry(name)?.enabled === false);
 
+  function setMarks(on, off) {
+    if (on.length || off.length) {
+      root.dataset.on = on.join(" ");
+      root.dataset.off = off.join(" ");
+    } else {
+      delete root.dataset.on;
+      delete root.dataset.off;
+    }
+    root.toggleAttribute("data-feature-off", pageFeature !== "" && off.includes(pageFeature));
+  }
+
+  try {
+    const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+    if (cached && Array.isArray(cached.on) && Array.isArray(cached.off)) {
+      setMarks(cached.on.filter((x) => typeof x === "string"), cached.off.filter((x) => typeof x === "string"));
+    }
+  } catch {
+    // 缓存不可用（隐私模式、数据损坏）：退化为等待网络数据
+  }
+
+  function syncMarks() {
+    if (!features) return;
+    const on = [];
+    const off = [];
+    for (const item of features) (item.enabled && !forcedOff.has(item.name) ? on : off).push(item.name);
+    setMarks(on, off);
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ on, off }));
+    } catch {
+      // 忽略写入失败
+    }
+  }
+
   function renderNav() {
     if (!features) return;
     for (const link of document.querySelectorAll(".side-nav .nav-link")) {
       const name = FEATURE_LINKS[new URL(link.href, location.href).pathname];
       const entry = name && featureEntry(name);
       if (!entry) continue;
-      const off = !entry.enabled || (name === pageFeature && forcedOff.has(name));
-      link.classList.toggle("is-feature-off", off);
-      let mark = link.querySelector(".nav-state");
-      if (!mark) {
-        mark = document.createElement("span");
-        link.append(mark);
-      }
-      mark.className = "nav-state " + (off ? "is-off" : "is-on");
-      mark.textContent = off ? "关" : "";
-      mark.title = off ? `${entry.label}已关闭` : `${entry.label}已开启`;
-      mark.setAttribute("role", "img");
-      mark.setAttribute("aria-label", mark.title);
+      link.title = isFeatureOff(name) ? `${entry.label}已关闭` : `${entry.label}已开启`;
     }
   }
 
   function buildFeatureBar(name) {
     const bar = document.createElement("section");
     bar.className = "feature-bar";
+    bar.dataset.featureBar = name;
     bar.setAttribute("aria-label", "功能开关");
     const copy = document.createElement("div");
     copy.className = "feature-bar-copy";
@@ -716,9 +744,28 @@
     sw.type = "button";
     sw.className = "feature-switch";
     sw.setAttribute("role", "switch");
-    sw.addEventListener("click", () => toggleFeature(name, !(featureEntry(name)?.enabled && !forcedOff.has(name))));
     bar.append(copy, error, sw);
-    bar.parts = { name: title, stateText, error, sw };
+    return bar;
+  }
+
+  /** 取得（或创建）功能的开关条：优先使用页面 HTML 里预留的骨架。 */
+  function adoptBar(host, name, placeBar) {
+    let bar = featureBars.get(name);
+    if (bar) return bar;
+    bar = host.querySelector(`:scope > .feature-bar[data-feature-bar="${name}"]`);
+    if (!bar) {
+      bar = buildFeatureBar(name);
+      placeBar(bar);
+    }
+    bar.parts = {
+      name: bar.querySelector(".feature-bar-copy > strong"),
+      stateText: bar.querySelector(".feature-bar-state"),
+      error: bar.querySelector(".feature-bar-error"),
+      sw: bar.querySelector(".feature-switch"),
+    };
+    bar.parts.sw.disabled = false;
+    bar.parts.sw.addEventListener("click", () => toggleFeature(name, !(featureEntry(name)?.enabled && !forcedOff.has(name))));
+    featureBars.set(name, bar);
     return bar;
   }
 
@@ -728,22 +775,16 @@
     if (!host || !entry) return;
     const off = isFeatureOff(name);
     host.toggleAttribute("data-feature-off", off);
-    let bar = featureBars.get(name);
-    if (!bar) {
-      bar = buildFeatureBar(name);
-      featureBars.set(name, bar);
-      placeBar(bar);
-    }
-    const { name: title, stateText, sw } = bar.parts;
+    const bar = adoptBar(host, name, placeBar);
+    const { name: title, sw } = bar.parts;
     title.textContent = entry.label;
-    stateText.textContent = off ? "已关闭 · 不占用资源" : "已开启";
     bar.dataset.state = off ? "off" : "on";
     sw.setAttribute("aria-checked", String(!off));
     sw.setAttribute("aria-label", `${off ? "打开" : "关闭"}${entry.label}`);
     sw.title = off ? "打开此功能" : "关闭此功能";
 
     let empty = host.querySelector(":scope > .feature-off-state");
-    if (off && !empty) {
+    if (!empty && off) {
       empty = document.createElement("div");
       empty.className = "feature-off-state";
       const mark = document.createElement("span");
@@ -751,18 +792,25 @@
       mark.setAttribute("aria-hidden", "true");
       mark.innerHTML = "<i></i><i></i><i></i>";
       const heading = document.createElement("h3");
-      heading.textContent = `${entry.label}当前已关闭`;
       const text = document.createElement("p");
       text.textContent = "此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。";
       const open = document.createElement("button");
       open.type = "button";
       open.className = "primary";
       open.textContent = "打开";
-      open.addEventListener("click", () => toggleFeature(name, true));
       empty.append(mark, heading, text, open);
       bar.after(empty);
-    } else if (!off && empty) {
-      empty.remove();
+    }
+    if (empty) {
+      const heading = empty.querySelector("h3");
+      if (heading) heading.textContent = `${entry.label}当前已关闭`;
+      const open = empty.querySelector("button");
+      if (open && !open.dataset.bound) {
+        open.dataset.bound = "1";
+        open.disabled = false;
+        open.addEventListener("click", () => toggleFeature(name, true));
+      }
+      if (!empty.hasAttribute("data-static") && !off) empty.remove();
     }
   }
 
@@ -775,7 +823,6 @@
         if (head) head.after(bar);
         else main.prepend(bar);
       });
-      document.documentElement.toggleAttribute("data-feature-off", isFeatureOff(pageFeature));
     }
     for (const section of document.querySelectorAll("[data-feature-section]")) {
       renderFeatureBlock(section, section.dataset.featureSection, (bar) => section.prepend(bar));
@@ -808,6 +855,13 @@
         return;
       }
       if (!response.ok) throw new Error(await readError(response, `切换失败（HTTP ${response.status}）。`));
+      // 先把新状态写进缓存，刷新后的首帧就直接是正确状态，不会先闪一下旧状态。
+      const entry = featureEntry(name);
+      if (entry) {
+        entry.enabled = enabled;
+        forcedOff.delete(name);
+        syncMarks();
+      }
       location.reload();
     } catch (failure) {
       error.textContent = failure.message || "切换失败，请重试。";
@@ -818,29 +872,46 @@
     }
   }
 
-  async function loadFeatures() {
-    if (!pageFeature && !document.querySelector(".side-nav")) return;
+  const domReady = new Promise((resolve) => {
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", resolve, { once: true });
+    else resolve();
+  });
+
+  async function fetchFeatures() {
     try {
       const response = await fetch("/api/features", { headers: { Accept: "application/json" }, cache: "no-store" });
-      if (!response.ok) return;
+      if (!response.ok) return null;
       const data = await response.json();
-      if (!data || !Array.isArray(data.features)) return;
-      features = data.features;
-      featuresCsrf = typeof data.csrf === "string" ? data.csrf : "";
-      renderFeatures();
+      return data && Array.isArray(data.features) ? data : null;
     } catch {
-      // 读取失败时保持原样：页面脚本照常启动，不显示开关条
+      return null; // 读取失败：页面脚本照常启动，不显示开关条
     }
   }
+
+  // 脚本一执行就发出请求（此时 DOM 还没解析完），与页面其余资源并行。
+  const featuresReady = (async () => {
+    const data = await fetchFeatures();
+    await domReady;
+    pageFeature = document.body?.dataset.feature || pageFeature;
+    if (!data) {
+      setMarks([], []); // 没有可靠数据时不沿用缓存，避免错误地隐藏内容
+      return;
+    }
+    features = data.features;
+    featuresCsrf = typeof data.csrf === "string" ? data.csrf : "";
+    syncMarks();
+    renderFeatures();
+  })();
 
   /** 页面脚本在 API 返回 disabled:true 时调用（默认当前页面功能），保证与开关条状态一致。 */
   function markFeatureOff(name = pageFeature) {
     if (!name || forcedOff.has(name)) return;
     forcedOff.add(name);
-    renderFeatures();
+    if (features) {
+      syncMarks();
+      renderFeatures();
+    }
   }
-
-  const featuresReady = loadFeatures();
 
   window.EasyUI = Object.freeze({
     confirm: confirmDialog,
@@ -851,11 +922,13 @@
   });
 
   // ---------------------------------------------------------------- 启动
-  enhanceWithin(document.documentElement);
-  new MutationObserver((records) => {
-    for (const record of records) {
-      for (const node of record.removedNodes) releaseWithin(node);
-      for (const node of record.addedNodes) enhanceWithin(node);
-    }
-  }).observe(document.documentElement, { childList: true, subtree: true });
+  domReady.then(() => {
+    enhanceWithin(document.documentElement);
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.removedNodes) releaseWithin(node);
+        for (const node of record.addedNodes) enhanceWithin(node);
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  });
 })();
