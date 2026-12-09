@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -56,10 +57,10 @@ type persistedSession struct {
 }
 
 type persistedSessions struct {
-	// Salt 与 Binding 把会话文件绑定到当前的管理员账号和密码：
-	// Binding = HMAC-SHA256(Salt, 凭据密钥)。账号或密码变更后绑定不再匹配，
-	// 加载时会丢弃全部持久化会话，避免旧的 30 天登录在改密码后依然有效。
-	Salt     string             `json:"salt"`
+	// Binding 把会话文件绑定到当前的管理员账号和密码：
+	// Binding = HMAC-SHA256(安装密钥, 凭据密钥)，其中安装密钥是单独存放的随机密钥（见
+	// loadOrCreateSessionKey），**不在本文件里**。因此只拿到本文件的人无法验证任何密码猜测；
+	// 账号或密码变更后绑定不再匹配，加载时会丢弃全部持久化会话。
 	Binding  string             `json:"binding"`
 	Sessions []persistedSession `json:"sessions"`
 }
@@ -69,7 +70,7 @@ type adminAuth struct {
 	passwordHash [32]byte
 	salt         [16]byte
 	credKey      [32]byte // 由账号与密码派生的稳定密钥，仅用于绑定会话文件
-	storeSalt    [16]byte
+	storeKey     [32]byte // 随机安装密钥，只存放在会话文件之外的单独文件里
 	secureCookie bool
 	workers      chan struct{}
 	now          func() time.Time
@@ -118,7 +119,14 @@ func (a *adminAuth) setSessionStore(path, password string) {
 	if key, err := pbkdf2.Key(sha256.New, password, append([]byte("easypanel-session-binding-v1\x00"), a.usernameHash[:]...), sessionBindingIterations, sha256.Size); err == nil {
 		a.credKey = [32]byte(key)
 	}
-	rand.Read(a.storeSalt[:])
+	key, err := loadOrCreateSessionKey(strings.TrimSuffix(path, ".json") + ".key")
+	if err != nil {
+		// 没有安装密钥就无法把会话绑定到凭据：宁可停用“保持登录”的持久化，也不降级成无绑定。
+		log.Printf("无法准备会话绑定密钥，已停用“保持登录”的持久化: %v", err)
+		a.storePath = ""
+		return
+	}
+	a.storeKey = key
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -131,9 +139,6 @@ func (a *adminAuth) setSessionStore(path, password string) {
 		// 凭据已变更（或旧文件没有绑定）：丢弃所有持久化会话并改写文件。
 		a.persistLocked()
 		return
-	}
-	if salt, err := hex.DecodeString(stored.Salt); err == nil && len(salt) == len(a.storeSalt) {
-		copy(a.storeSalt[:], salt)
 	}
 	now := a.now()
 	dropped := false
@@ -178,18 +183,36 @@ func (a *adminAuth) trimPersistentLocked() bool {
 // sessionBindingIterations 是会话文件绑定密钥的 PBKDF2 迭代次数，与登录校验同等成本；测试里调低以加快速度。
 var sessionBindingIterations = adminPasswordIterations
 
-func (a *adminAuth) binding(salt []byte) string {
-	mac := hmac.New(sha256.New, salt)
+func (a *adminAuth) binding() string {
+	mac := hmac.New(sha256.New, a.storeKey[:])
 	mac.Write(a.credKey[:])
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func (a *adminAuth) bindingMatches(stored persistedSessions) bool {
-	salt, err := hex.DecodeString(stored.Salt)
-	if err != nil || len(salt) != len(a.storeSalt) {
-		return false
+// loadOrCreateSessionKey 读取（不存在则随机生成）会话绑定用的安装密钥，权限 0600。
+// 它与会话文件分开存放：单独拿到会话文件无法用来验证密码猜测。
+func loadOrCreateSessionKey(path string) ([32]byte, error) {
+	var key [32]byte
+	if data, err := os.ReadFile(path); err == nil {
+		raw, decodeErr := hex.DecodeString(strings.TrimSpace(string(data)))
+		if decodeErr == nil && len(raw) == len(key) {
+			return [32]byte(raw), nil
+		}
+		// 损坏的密钥文件：重新生成（旧绑定随之失效，持久化会话会被丢弃）。
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return key, err
 	}
-	return hmac.Equal([]byte(stored.Binding), []byte(a.binding(salt)))
+	if _, err := rand.Read(key[:]); err != nil {
+		return key, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return key, err
+	}
+	return key, writeAtomic(path, []byte(hex.EncodeToString(key[:])+"\n"), 0o600)
+}
+
+func (a *adminAuth) bindingMatches(stored persistedSessions) bool {
+	return hmac.Equal([]byte(stored.Binding), []byte(a.binding()))
 }
 
 func (a *adminAuth) persistLocked() {
@@ -197,8 +220,7 @@ func (a *adminAuth) persistLocked() {
 		return
 	}
 	var stored persistedSessions
-	stored.Salt = hex.EncodeToString(a.storeSalt[:])
-	stored.Binding = a.binding(a.storeSalt[:])
+	stored.Binding = a.binding()
 	stored.Sessions = []persistedSession{}
 	for id, s := range a.sessions {
 		if s.persistent {

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -444,7 +446,7 @@ func TestSessionFileWithoutBindingIsDiscarded(t *testing.T) {
 	if err := json.Unmarshal(data, &stored); err != nil || len(stored.Sessions) != 1 {
 		t.Fatalf("setup: %v %s", err, data)
 	}
-	stored.Binding, stored.Salt = "", ""
+	stored.Binding = ""
 	forged, _ := json.Marshal(stored)
 	if err := os.WriteFile(path, forged, 0o600); err != nil {
 		t.Fatal(err)
@@ -500,5 +502,88 @@ func TestLogoutAllRevokesEverySession(t *testing.T) {
 	var stored persistedSessions
 	if err := json.Unmarshal(data, &stored); err != nil || len(stored.Sessions) != 0 {
 		t.Fatalf("the session file must be emptied: %v %s", err, data)
+	}
+}
+
+// 会话文件本身不能成为密码猜测的验证器：绑定值依赖单独存放的随机安装密钥。
+func TestSessionFileAloneCannotVerifyPasswordGuesses(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rules.json.sessions.json")
+	now := time.Now()
+	h := newLoginHarness(t, path, &now)
+	h.login("1")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored persistedSessions
+	if err := json.Unmarshal(data, &stored); err != nil || stored.Binding == "" {
+		t.Fatalf("binding missing: %v %s", err, data)
+	}
+	if strings.Contains(string(data), "salt") {
+		t.Fatalf("the session file must not carry a salt that makes guesses verifiable: %s", data)
+	}
+	// 攻击者只有会话文件：用任何已知材料（空密钥、账号哈希、猜测的密码派生值）都算不出绑定值。
+	guessKey, err := pbkdf2.Key(sha256.New, testPassword, append([]byte("easypanel-session-binding-v1\x00"), h.auth.usernameHash[:]...), sessionBindingIterations, sha256.Size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, macKey := range [][]byte{nil, {}, h.auth.usernameHash[:], []byte("0123456789abcdef")} {
+		mac := hmac.New(sha256.New, macKey)
+		mac.Write(guessKey)
+		if hex.EncodeToString(mac.Sum(nil)) == stored.Binding {
+			t.Fatal("the binding must not be reproducible without the installation key")
+		}
+	}
+	keyPath := filepath.Join(dir, "rules.json.sessions.key")
+	keyData, err := os.ReadFile(keyPath)
+	if err != nil || len(strings.TrimSpace(string(keyData))) != 64 {
+		t.Fatalf("the installation key must be a separate 32-byte hex file: %v %q", err, keyData)
+	}
+	if runtime.GOOS != "windows" {
+		if info, _ := os.Stat(keyPath); info.Mode().Perm() != 0o600 {
+			t.Fatalf("installation key mode %v, want 0600", info.Mode().Perm())
+		}
+	}
+}
+
+// 安装密钥丢失或损坏后，绑定无法验证：持久化会话必须被丢弃，而不是被信任。
+func TestSessionsDroppedWhenInstallationKeyIsLostOrCorrupt(t *testing.T) {
+	for name, tamper := range map[string]func(string){
+		"密钥文件被删除": func(p string) { _ = os.Remove(p) },
+		"密钥文件损坏":  func(p string) { _ = os.WriteFile(p, []byte("not hex"), 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "rules.json.sessions.json")
+			now := time.Now()
+			kept := newLoginHarness(t, path, &now).login("1")
+			tamper(filepath.Join(dir, "rules.json.sessions.key"))
+			if newLoginHarness(t, path, &now).authenticated(kept) {
+				t.Fatal("a session must not survive the loss of the installation key")
+			}
+		})
+	}
+}
+
+// 无法准备安装密钥时，宁可停用“保持登录”的持久化，也不能降级成没有绑定的会话文件。
+func TestPersistenceDisabledWhenInstallationKeyUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rules.json.sessions.json")
+	// 用同名目录占住密钥文件的位置，使读取失败且无法创建。
+	if err := os.Mkdir(filepath.Join(dir, "rules.json.sessions.key"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	h := newLoginHarness(t, path, &now)
+	cookie := h.login("1")
+	if !h.authenticated(cookie) {
+		t.Fatal("the session must still work in memory")
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("nothing may be persisted without an installation key")
+	}
+	if newLoginHarness(t, path, &now).authenticated(cookie) {
+		t.Fatal("without persistence the session cannot survive a restart")
 	}
 }
