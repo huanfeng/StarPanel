@@ -22,7 +22,7 @@ $env:EASYPANEL_ADMIN_PASSWORD = Read-Host -MaskInput 'EasyPanel 管理密码'
 ```sh
 mkdir -p .secrets
 chmod 0700 .secrets
-openssl rand -base64 24 > .secrets/admin_password
+LC_ALL=C tr -dc 'A-Za-z0-9!@#%^*_+=-' </dev/urandom | head -c 16 > .secrets/admin_password   # 16 位随机字母、数字和符号
 chmod 0444 .secrets/admin_password
 export EASYPANEL_ADMIN_USER=admin
 docker compose up -d --build
