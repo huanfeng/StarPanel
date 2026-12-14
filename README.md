@@ -298,3 +298,16 @@ go vet ./...
 ```
 
 标准参考：[STUN](https://www.rfc-editor.org/rfc/rfc8489.html)、[NAT 行为探测](https://www.rfc-editor.org/rfc/rfc5780.html)、[UDP 打洞](https://www.rfc-editor.org/rfc/rfc5128.html)、[ICE](https://www.rfc-editor.org/rfc/rfc8445.html)。
+
+## 一键部署到远端 Docker 主机
+
+目标机拉取 Go 基础镜像很慢时，用本机交叉编译 + 预编译镜像的方式更新：
+
+```bash
+cp deploy/deploy.local.env.example deploy/deploy.local.env   # 填写 DEPLOY_HOST（SSH 免密）
+scripts/deploy.sh        # 编译、上传、重建容器、健康检查；失败自动回滚到上一版
+scripts/deploy.sh -t     # 先跑 go test
+scripts/deploy.sh -n     # 演练：只上传，不重启
+```
+
+远端目录需已有 `compose.yaml`、`.env`、`.secrets/` 与用于覆盖监听地址的 `compose.override.yaml`；脚本只替换二进制和 `deploy/Dockerfile.prebuilt`，不会改动这些本地配置和数据卷。

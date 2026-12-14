@@ -1,0 +1,8 @@
+# 预编译二进制的运行镜像：目标机拉取 Go 基础镜像很慢时使用（由 scripts/deploy.sh 驱动）。
+FROM scratch
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY easypanel /easypanel
+COPY --chown=65532:65532 rootfs/ /
+USER 65532:65532
+ENTRYPOINT ["/easypanel"]
+CMD ["web", "-rules-file", "/data/rules.json"]

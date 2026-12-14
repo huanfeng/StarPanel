@@ -19,3 +19,8 @@
 /rules.json.acme/
 /rules.json.acme.json
 /rules.json.sessions.key
+/deploy/deploy.local.env
+/deploy/easypanel
+/deploy/easypanel.*
+/deploy/ca-certificates.crt
+/deploy/rootfs/
