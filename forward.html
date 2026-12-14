@@ -198,6 +198,10 @@
           </section>
         </div>
         <div id="editor-webhook" data-form-pane="webhook" hidden>
+          <section class="form-section" id="webhook-global-field">
+            <label class="check"><input type="checkbox" id="webhook_global" name="webhook_global">使用全局 Webhook</label>
+            <p class="help" id="webhook-global-summary"></p>
+          </section>
           <section class="form-section webhook-config" id="webhook-field" aria-labelledby="webhook-title">
             <div class="field">
               <h3 id="webhook-title"><label for="webhook_url">Webhook 请求地址</label></h3>
@@ -211,6 +215,11 @@
                 <option value="PATCH">PATCH</option><option value="DELETE">DELETE</option><option value="HEAD">HEAD</option>
                 <option value="OPTIONS">OPTIONS</option><option value="">POST · 默认事件 JSON</option>
               </select>
+            </div>
+            <div class="webhook-global-actions" id="webhook-global-actions">
+              <button type="button" id="load-global-webhook" hidden>载入全局配置</button>
+              <button type="button" id="save-global-webhook">保存为全局 Webhook</button>
+              <p class="help" id="webhook-global-status" role="status" aria-live="polite">多条规则共用同一接口时，把当前配置存为全局，其它规则勾选「使用全局 Webhook」即可，无需重复填写地址和令牌。</p>
             </div>
             <p class="help" id="webhook-legacy" hidden>使用内置 JSON 格式和进程级认证。选择自定义请求方式可配置模板和重试。</p>
             <details class="webhook-test" id="webhook-test-section" hidden>

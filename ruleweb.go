@@ -49,11 +49,13 @@ func (a *webApp) ruleRoutes(mux *http.ServeMux) {
 			return
 		}
 		writeRuleJSON(w, http.StatusOK, struct {
-			CSRF       string            `json:"csrf"`
-			Rules      []rules.View      `json:"rules"`
-			Interfaces []rules.Interface `json:"interfaces"`
-		}{a.csrf, m.List(), rules.Interfaces()})
+			CSRF          string                  `json:"csrf"`
+			Rules         []rules.View            `json:"rules"`
+			Interfaces    []rules.Interface       `json:"interfaces"`
+			GlobalWebhook rules.GlobalWebhookView `json:"global_webhook"`
+		}{a.csrf, m.List(), rules.Interfaces(), m.GlobalWebhook()})
 	})
+	mux.HandleFunc("PUT /api/webhook-global", a.globalWebhook)
 	mux.HandleFunc("POST /api/rules", a.ruleMutation)
 	mux.HandleFunc("PUT /api/rules/{id}", a.ruleMutation)
 	mux.HandleFunc("PATCH /api/rules/{id}", a.ruleMutation)
@@ -64,6 +66,28 @@ func (a *webApp) ruleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/rules/webhook/test", func(w http.ResponseWriter, r *http.Request) {
 		a.testRuleWebhook(w, r, testSlots)
 	})
+}
+
+// globalWebhook 保存全局 Webhook 模板；URL 为空表示清除。
+func (a *webApp) globalWebhook(w http.ResponseWriter, r *http.Request) {
+	if !a.allowMutation(w, r) {
+		return
+	}
+	m := a.rulesM()
+	if m == nil {
+		featureOff(w)
+		return
+	}
+	var next rules.GlobalWebhook
+	if !decodeWebJSON(w, r, &next) {
+		return
+	}
+	view, err := m.SetGlobalWebhook(next)
+	if err != nil {
+		writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeRuleJSON(w, http.StatusOK, view)
 }
 
 func (a *webApp) ruleLogs(w http.ResponseWriter, r *http.Request) {

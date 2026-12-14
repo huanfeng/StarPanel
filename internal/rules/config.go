@@ -54,6 +54,8 @@ type Rule struct {
 	WebhookRetryStrategy   string             `json:"webhook_retry_strategy,omitempty"`
 	WebhookSuccessStatuses string             `json:"webhook_success_statuses,omitempty"`
 	WebhookSuccess         string             `json:"webhook_success_contains,omitempty"`
+	// WebhookGlobal 为 true 时使用全局 Webhook 模板，规则自身的 webhook_* 字段必须为空。
+	WebhookGlobal bool `json:"webhook_global,omitempty"`
 }
 
 func (r *Rule) normalize() error {
@@ -128,6 +130,13 @@ func (r *Rule) normalize() error {
 }
 
 func (r *Rule) normalizeWebhook() error {
+	if r.WebhookGlobal {
+		if r.Mode != "stun" {
+			return errors.New("Webhook 仅适用于 STUN 规则")
+		}
+		GlobalWebhook{}.applyTo(r) // 规则自身不再保存 Webhook 配置，运行时合并全局模板
+		return nil
+	}
 	r.WebhookURL = publish.NormalizeWebhookURL(r.WebhookURL)
 	r.WebhookMethod = strings.ToUpper(strings.TrimSpace(r.WebhookMethod))
 	r.WebhookTrigger = strings.ToLower(strings.TrimSpace(r.WebhookTrigger))

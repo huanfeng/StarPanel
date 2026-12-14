@@ -17,6 +17,7 @@ import (
 func (m *Manager) TestWebhook(ctx context.Context, id string, draft Rule, endpoint netip.AddrPort) (publish.WebhookResult, error) {
 	var attempt publish.WebhookResult
 	draft.ID = id
+	draft = m.resolved(draft)
 	draft.WebhookURL = publish.NormalizeWebhookURL(draft.WebhookURL)
 	draft.WebhookMethod = strings.ToUpper(strings.TrimSpace(draft.WebhookMethod))
 	if id != "" {

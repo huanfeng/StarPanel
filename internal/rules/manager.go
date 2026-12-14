@@ -75,6 +75,7 @@ type Manager struct {
 	entries        []*entry
 	bindings       map[binding]bool
 	logs           *ruleLogs
+	global         GlobalWebhook
 	verifyEndpoint func(context.Context, Rule, string, netip.AddrPort) (publish.Update, error)
 	sendUpdate     func(context.Context, string, string, publish.Update) error
 	sendWebhook    func(context.Context, publish.Webhook, publish.Update) error
@@ -86,8 +87,12 @@ func Open(parent context.Context, opts Options) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+	global, err := readGlobalWebhook(opts.Path + ".webhook.json")
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(parent)
-	m := &Manager{
+	m := &Manager{global: global,
 		ctx: ctx, cancel: cancel, opts: opts, bindings: make(map[binding]bool), logs: openRuleLogs(opts.Path, saved),
 		verifyEndpoint: verifyEndpoint, interfaces: Interfaces,
 	}
@@ -188,6 +193,14 @@ func (m *Manager) saveLocked(id string, proposed *Rule, create bool) (View, erro
 		proposed.STUNServers = append([]string(nil), proposed.STUNServers...)
 		if err := proposed.normalize(); err != nil {
 			return View{}, err
+		}
+		if proposed.WebhookGlobal {
+			m.mu.Lock()
+			global := m.global
+			m.mu.Unlock()
+			if err := proposed.checkGlobalUse(global); err != nil {
+				return View{}, err
+			}
 		}
 	}
 	index := -1

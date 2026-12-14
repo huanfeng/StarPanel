@@ -224,7 +224,7 @@ type publication struct {
 }
 
 func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPort) (*running, error) {
-	rule := e.rule
+	rule := m.resolved(e.rule)
 	ctx, cancel := context.WithCancel(parent)
 	r := &running{cancel: cancel, release: func() {}}
 	success := false
@@ -504,7 +504,7 @@ func probeLabel(reason string) string {
 }
 
 func (m *Manager) verify(ctx context.Context, e *entry, job *publication, startDelivery func(func())) {
-	rule := e.rule
+	rule := m.resolved(e.rule)
 	m.record(ctx, e, "info", "verification", "开始公网验证 "+job.endpoint.String())
 	verified, err := m.verifyEndpoint(ctx, rule, m.opts.VerifyKey, job.endpoint)
 	if err != nil {
@@ -548,7 +548,7 @@ func (m *Manager) deliverWebhook(ctx context.Context, e *entry, update publish.U
 	if ctx.Err() != nil {
 		return
 	}
-	rule := e.rule
+	rule := m.resolved(e.rule)
 	update.RuleID, update.RuleName = rule.ID, rule.Name
 	m.update(ctx, e, func(s *Status) { s.Webhook = "正在发送 Webhook" })
 	var err error

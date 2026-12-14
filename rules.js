@@ -53,6 +53,7 @@ const textFields = [
 ];
 
 let entries = new Map();
+let globalWebhook = {};
 let token = "";
 let editingID = null;
 let editorSaving = false;
@@ -428,7 +429,7 @@ function updateDetails() {
   const runtime = [
     ...(isForward ? [] : [["验证", status.verification || "—"]]), ["网卡", status.network || rule.interface], ["探测服务器", status.observer],
     ["保活", status.keepalive], ["NAT-PMP 网关", status.gateway || rule.natpmp_gateway],
-    ["Webhook", status.webhook || (rule.webhook_url && (rule.webhook_trigger === "mapped" ? "等待 STUN 公网映射" : "等待公网验证"))],
+    ["Webhook", status.webhook || ((rule.webhook_url || rule.webhook_global) && ((rule.webhook_global ? globalWebhook.webhook_trigger : rule.webhook_trigger) === "mapped" ? "等待 STUN 公网映射" : "等待公网验证"))],
     ["错误", status.error],
     ["最近检测", formatTime(status.checked_at) || "—"], ["状态更新", formatTime(status.updated_at)],
   ];
@@ -482,6 +483,7 @@ async function refresh() {
     }
     token = data.csrf;
     entries = new Map(data.rules.map((entry) => [entry.rule.id, entry]));
+    globalWebhook = data.global_webhook ?? {};
     updateInterfaces(data.interfaces ?? []);
     lastSync = new Date().toLocaleTimeString("zh-CN", { hour12: false });
     setConnection(false);
@@ -528,12 +530,60 @@ function fieldState() {
   byID("verify-disabled-field").hidden = !stun;
   byID("host-field").hidden = !stun || !tcp;
   control("public_host").disabled = !stun || !tcp;
-  byID("webhook-field").hidden = !stun;
+  const useGlobal = stun && control("webhook_global").checked;
+  byID("webhook-global-field").hidden = !stun;
+  byID("webhook-field").hidden = !stun || useGlobal;
+  setText(byID("webhook-global-summary"), globalWebhookSummary(useGlobal));
   const webhookTab = editorTabs.find((tab) => tab.dataset.editorPane === "webhook");
   webhookTab.hidden = !stun;
   if (!stun && editorPane === "webhook") showEditorPane("basic");
-  control("webhook_url").disabled = !stun;
+  control("webhook_url").disabled = !stun || useGlobal;
+  byID("load-global-webhook").hidden = !globalWebhook.webhook_url;
   webhookFieldState(tcp);
+}
+
+function globalWebhookSummary(useGlobal) {
+  const g = globalWebhook;
+  if (!g.webhook_url) return "尚未设置全局 Webhook。取消勾选后填写配置，点「保存为全局 Webhook」即可创建。";
+  const detail = `${g.webhook_method || "POST"} ${g.webhook_url}` + (g.webhook_bearer_token_set ? " · 已设置 Token" : "");
+  return (useGlobal ? "当前使用：" : "全局配置：") + detail + "。修改全局配置会立即作用于所有使用它的规则。";
+}
+
+function setGlobalStatus(message, state = "") {
+  const status = byID("webhook-global-status");
+  status.dataset.state = state;
+  setText(status, message);
+}
+
+function loadGlobalWebhook() {
+  const g = globalWebhook;
+  control("webhook_url").value = g.webhook_url || "";
+  populateWebhook(g);
+  control("webhook_headers").value = "";
+  control("webhook_bearer_token").value = "";
+  fieldState();
+  setGlobalStatus("已载入全局配置。Token 和请求头不会回显，留空即保留原值。", "success");
+}
+
+async function saveGlobalWebhook() {
+  const button = byID("save-global-webhook");
+  try {
+    const rule = { webhook_url: control("webhook_url").value.trim(), protocol: control("protocol").value };
+    if (!rule.webhook_url) throw new Error("请先填写 Webhook 请求地址。");
+    if (!control("webhook_method").value) throw new Error("全局 Webhook 需要选择自定义请求方式（不能用默认事件 JSON）。");
+    readWebhook(rule, false);
+    const body = {};
+    for (const [key, value] of Object.entries(rule)) if (key.startsWith("webhook_")) body[key] = value;
+    if (!window.confirm("保存后，所有使用全局 Webhook 的规则会被重新启动并使用新配置。继续吗？")) return;
+    button.disabled = true;
+    globalWebhook = await request("/api/webhook-global", { method: "PUT", body });
+    fieldState();
+    setGlobalStatus("全局 Webhook 已保存。", "success");
+  } catch (error) {
+    setGlobalStatus(error.message || "保存全局 Webhook 失败。", "error");
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function webhookFieldState(tcp) {
@@ -607,6 +657,8 @@ function showEditor(rule, trigger) {
   control("interval_seconds").value = rule?.interval_seconds ?? 15;
   control("stun_servers").value = (rule?.stun_servers ?? []).join("\n");
   populateWebhook(rule);
+  control("webhook_global").checked = Boolean(rule?.webhook_global);
+  setGlobalStatus("多条规则共用同一接口时，把当前配置存为全局，其它规则勾选「使用全局 Webhook」即可，无需重复填写地址和令牌。");
   byID("webhook-test-section").open = false;
   byID("webhook-test-endpoint").value = entries.get(editingID)?.status?.mapped || "";
   setTestResult("");
@@ -667,7 +719,11 @@ function ruleFromForm() {
   if (rule.stun_servers.some((server) => !endpoint(server)?.port)) throw new Error("请为每台 STUN 服务器填写有效的 host:port。");
   if (Boolean(rule.tls_cert) !== Boolean(rule.tls_key)) throw new Error("请同时填写 TLS 证书和私钥路径。");
   if (rule.verify_url && !externalHTTPS(rule.verify_url)) throw new Error("公网验证服务须使用 HTTPS。");
-  if (rule.webhook_url) readWebhook(rule);
+  if (rule.mode === "stun" && control("webhook_global").checked) {
+    if (!globalWebhook.webhook_url) throw new Error("尚未设置全局 Webhook，请先把一份 Webhook 配置保存为全局。");
+    rule.webhook_global = true;
+    rule.webhook_url = "";
+  } else if (rule.webhook_url) readWebhook(rule);
   return rule;
 }
 
@@ -899,6 +955,8 @@ form.addEventListener("change", updateWebhookRevision);
 control("webhook_url").addEventListener("input", () => webhookFieldState(control("protocol").value === "tcp"));
 control("webhook_retries").addEventListener("input", () => webhookFieldState(control("protocol").value === "tcp"));
 byID("test-webhook").addEventListener("click", testWebhook);
+byID("save-global-webhook").addEventListener("click", saveGlobalWebhook);
+byID("load-global-webhook").addEventListener("click", loadGlobalWebhook);
 byID("webhook-test-endpoint").addEventListener("keydown", (event) => {
   if (event.key === "Enter") event.preventDefault();
 });
