@@ -313,3 +313,5 @@ scripts/deploy.sh -n     # 演练：只上传，不重启
 ```
 
 远端目录需已有 `compose.yaml`、`.env`、`.secrets/` 与用于覆盖监听地址的 `compose.override.yaml`；脚本只替换二进制和 `deploy/Dockerfile.prebuilt`，不会改动这些本地配置和数据卷。
+
+测试时可用 `scripts/login.sh [页面]` 快速登录：它显示账号，把密码放进剪贴板（不会打印），并打开管理页面；登录页勾选「保持登录」后，一段时间内无需重复输入。
