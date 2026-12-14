@@ -205,7 +205,7 @@
           <section class="form-section webhook-config" id="webhook-field" aria-labelledby="webhook-title">
             <div class="field">
               <h3 id="webhook-title"><label for="webhook_url">Webhook 请求地址</label></h3>
-              <input id="webhook_url" name="webhook_url" inputmode="url" maxlength="4096" placeholder="https://updates.example.com/api/set">
+              <input id="webhook_url" name="webhook_url" inputmode="url" maxlength="4096" placeholder="https://updates.example.com/api/set（也支持内网 http://）">
               <p class="help">留空停用。地址、请求体和自定义请求头可使用 <code>#{ip}</code>、<code>#{port}</code>、<code>#{address}</code>、<code>#{rule_id}</code>、<code>#{rule_name}</code>、<code>#{protocol}</code> 和 <code>#{event}</code>。</p>
             </div>
             <div class="field" id="webhook-method-field">
@@ -221,6 +221,7 @@
               <button type="button" id="save-global-webhook">保存为全局 Webhook</button>
               <p class="help" id="webhook-global-status" role="status" aria-live="polite">多条规则共用同一接口时，把当前配置存为全局，其它规则勾选「使用全局 Webhook」即可，无需重复填写地址和令牌。</p>
             </div>
+            <p class="help" id="webhook-http-warning" role="status" hidden>⚠ 当前使用 HTTP：请求内容（含 Token 和请求头）以明文传输，仅建议用于可信的局域网接口。</p>
             <p class="help" id="webhook-legacy" hidden>使用内置 JSON 格式和进程级认证。选择自定义请求方式可配置模板和重试。</p>
             <details class="webhook-test" id="webhook-test-section" hidden>
               <summary>测试发送</summary>
@@ -273,7 +274,7 @@
                   </div>
                 </div>
                 <div class="field-row">
-                  <div class="field"><label for="webhook_retries">失败后重试次数</label><input id="webhook_retries" name="webhook_retries" type="number" min="0" max="5" step="1" value="0"></div>
+                  <div class="field"><label for="webhook_retries">失败后重试次数</label><input id="webhook_retries" name="webhook_retries" type="number" min="0" max="10" step="1" value="0"></div>
                   <div class="field"><label for="webhook_retry_interval_seconds">重试间隔（秒）</label><input id="webhook_retry_interval_seconds" name="webhook_retry_interval_seconds" type="number" min="1" max="300" step="1" value="5"></div>
                 </div>
                 <div class="field">

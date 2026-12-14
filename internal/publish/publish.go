@@ -123,6 +123,13 @@ func HTTPSURL(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Fragment == ""
 }
 
+// WebhookURL 是自定义 Webhook 的地址校验：家用场景常需调用内网 HTTP 接口，
+// 因此除 HTTPS 外也接受 HTTP（界面会提示明文传输的风险）。仍不允许内嵌凭据和片段。
+func WebhookURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" && u.User == nil && u.Fragment == ""
+}
+
 func post(ctx context.Context, endpoint, token string, body, result any, transport http.RoundTripper) error {
 	if !HTTPSURL(endpoint) {
 		return errors.New("endpoint must be an HTTPS URL without embedded credentials")

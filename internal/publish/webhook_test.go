@@ -324,3 +324,44 @@ func TestDDNSWebhookVariablesAndPortlessUpdate(t *testing.T) {
 		t.Fatal("portless non-DDNS update accepted")
 	}
 }
+
+func TestWebhookAllowsPlainHTTPForLANTargets(t *testing.T) {
+	var gotAuth, gotBody string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		gotAuth, gotBody = r.Header.Get("Authorization"), string(data)
+		_, _ = io.WriteString(w, "ok")
+	}))
+	t.Cleanup(server.Close)
+	if !strings.HasPrefix(server.URL, "http://") {
+		t.Fatalf("test server must be plain HTTP, got %s", server.URL)
+	}
+	result, err := TestWebhook(t.Context(), Webhook{
+		URL: server.URL + "/api?port=#{port}", Method: "POST", Body: `{"port":#{port}}`, BearerToken: "lan-token",
+	}, ObservedMapping("tcp", netip.MustParseAddrPort("198.51.100.10:32000"), time.Now()))
+	if err != nil || !result.OK {
+		t.Fatalf("plain HTTP Webhook failed: %+v %v", result, err)
+	}
+	if gotAuth != "Bearer lan-token" || gotBody != `{"port":32000}` {
+		t.Fatalf("unexpected request auth=%q body=%q", gotAuth, gotBody)
+	}
+}
+
+func TestWebhookURLAndRetryLimits(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"http://192.168.1.2:8080/x": true, "https://example.com/x": true,
+		"ftp://example.com/x": false, "http://user:pw@example.com/": false, "https://example.com/#frag": false,
+	} {
+		if WebhookURL(raw) != want {
+			t.Errorf("WebhookURL(%q) = %v, want %v", raw, !want, want)
+		}
+	}
+	ok := Webhook{URL: "http://192.168.1.2/x", Method: "POST", Retries: 10}
+	if err := ok.Normalize(); err != nil {
+		t.Fatalf("10 retries must be accepted: %v", err)
+	}
+	tooMany := Webhook{URL: "http://192.168.1.2/x", Method: "POST", Retries: 11}
+	if err := tooMany.Normalize(); err == nil {
+		t.Fatal("11 retries must be rejected")
+	}
+}

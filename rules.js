@@ -116,6 +116,17 @@ function externalHTTPS(value) {
   return null;
 }
 
+// 自定义 Webhook 地址：家用内网接口常用 HTTP，因此 HTTP 也放行，并在界面提示明文风险。
+function webhookEndpoint(value) {
+  try {
+    const url = new URL(value);
+    if ((url.protocol === "https:" || url.protocol === "http:") && url.hostname && !url.username && !url.password) return url;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function createButton(label, action, className) {
   const button = element("button", className, label);
   button.type = "button";
@@ -545,7 +556,7 @@ function fieldState() {
 function globalWebhookSummary(useGlobal) {
   const g = globalWebhook;
   if (!g.webhook_url) return "尚未设置全局 Webhook。取消勾选后填写配置，点「保存为全局 Webhook」即可创建。";
-  const detail = `${g.webhook_method || "POST"} ${g.webhook_url}` + (g.webhook_bearer_token_set ? " · 已设置 Token" : "");
+  const detail = `${g.webhook_method || "POST"} ${g.webhook_url}` + (g.webhook_bearer_token_set ? " · 已设置 Token" : "") + (g.webhook_url.startsWith("http://") ? " · ⚠ HTTP 明文" : "");
   return (useGlobal ? "当前使用：" : "全局配置：") + detail + "。修改全局配置会立即作用于所有使用它的规则。";
 }
 
@@ -587,6 +598,8 @@ async function saveGlobalWebhook() {
 }
 
 function webhookFieldState(tcp) {
+  const plain = control("webhook_method").value !== "" && webhookEndpoint(control("webhook_url").value.trim().replace(/#\{[a-z_]+\}/g, "1"))?.protocol === "http:";
+  byID("webhook-http-warning").hidden = !plain;
   const hasURL = !control("webhook_url").disabled && control("webhook_url").value.trim() !== "";
   const method = control("webhook_method").value;
   const custom = hasURL && method !== "";
@@ -738,8 +751,10 @@ function readWebhook(rule, requireVerification = true) {
   const url = method
     ? rule.webhook_url.replace(/#\{([a-z_]+)\}/g, (placeholder, key) => Object.hasOwn(sample, key) ? sample[key] : placeholder)
     : rule.webhook_url;
-  const endpointURL = externalHTTPS(url);
-  if (!endpointURL || endpointURL.hash) throw new Error("Webhook 地址须为有效的 HTTPS URL。");
+  const endpointURL = method ? webhookEndpoint(url) : externalHTTPS(url);
+  if (!endpointURL || endpointURL.hash) {
+    throw new Error(method ? "Webhook 地址须为有效的 HTTP 或 HTTPS URL。" : "默认事件 JSON 模式的 Webhook 地址须为 HTTPS URL。");
+  }
   if (requireVerification && trigger === "verified" && (!rule.verify_url || rule.protocol === "tcp" && !rule.public_host)) {
     throw new Error("Webhook 触发条件为公网验证时，需要公网验证服务。TCP 规则还须填写公开 HTTPS 域名。");
   }

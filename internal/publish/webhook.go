@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	MaxWebhookRetries     = 5
+	MaxWebhookRetries     = 10
 	MaxWebhookRetryDelay  = 300
 	MaxWebhookTimeout     = 60
 	defaultWebhookTimeout = 8 * time.Second
@@ -77,8 +77,8 @@ func (w *Webhook) Normalize() error {
 	default:
 		return errors.New("Webhook 请求方法必须为 GET、POST、PUT、PATCH、DELETE、HEAD 或 OPTIONS")
 	}
-	if len(w.URL) > 4096 || !HTTPSURL(sampleWebhookValues.URL(w.URL)) {
-		return errors.New("Webhook 地址模板必须是有效的 HTTPS URL")
+	if len(w.URL) > 4096 || !WebhookURL(sampleWebhookValues.URL(w.URL)) {
+		return errors.New("Webhook 地址模板必须是有效的 HTTP 或 HTTPS URL")
 	}
 	w.Body = normalizeWebhookBody(w.Body)
 	if len(w.Body) > maxWebhookRequestBody || len(w.SuccessContains) > 1024 {
@@ -92,7 +92,7 @@ func (w *Webhook) Normalize() error {
 	}
 	if w.Retries < 0 || w.Retries > MaxWebhookRetries || w.RetryIntervalSeconds < 0 ||
 		w.RetryIntervalSeconds > MaxWebhookRetryDelay {
-		return errors.New("Webhook 重试次数需为 0 到 5，间隔需为 0 到 300 秒")
+		return errors.New("Webhook 重试次数需为 0 到 10，间隔需为 0 到 300 秒")
 	}
 	if w.Retries > 0 && w.RetryIntervalSeconds == 0 {
 		w.RetryIntervalSeconds = 5
@@ -250,7 +250,7 @@ func deliverWebhook(ctx context.Context, webhook Webhook, update Update, observe
 	}
 	values := webhookValues{endpoint: netip.AddrPortFrom(address, update.Port), update: update}
 	endpoint := values.URL(webhook.URL)
-	if len(endpoint) > 4096 || !HTTPSURL(endpoint) {
+	if len(endpoint) > 4096 || !WebhookURL(endpoint) {
 		return failWebhook(result, errors.New("替换变量后 Webhook 地址无效或过长"))
 	}
 	body := values.body(webhook.Body)
