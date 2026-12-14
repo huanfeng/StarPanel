@@ -345,6 +345,10 @@ func (t *Task) normalizeWebhook() error {
 	if w.Headers != nil && len(*w.Headers) == 0 {
 		w.Headers = nil
 	}
+	// DDNS 的通用 Webhook 保持仅 HTTPS；放宽到内网 HTTP 只针对 STUN 规则的 Webhook。
+	if !strings.HasPrefix(strings.ToLower(w.URL), "https://") {
+		return errors.New("Webhook 地址模板必须是有效的 HTTPS URL")
+	}
 	pw := w.toPublish()
 	if err := pw.Normalize(); err != nil {
 		return err
