@@ -63,12 +63,21 @@ type cfEnvelope struct {
 }
 
 type cfRecord struct {
-	ID      string `json:"id"`
-	Type    string `json:"type"`
-	Name    string `json:"name"`
-	Content string `json:"content"`
-	TTL     int    `json:"ttl"`
-	Proxied bool   `json:"proxied"`
+	ID      string  `json:"id"`
+	Type    string  `json:"type"`
+	Name    string  `json:"name"`
+	Content string  `json:"content"`
+	TTL     int     `json:"ttl"`
+	Proxied bool    `json:"proxied"`
+	Data    *cfData `json:"data,omitempty"`
+}
+
+// cfData 是 SRV 记录的结构化内容。
+type cfData struct {
+	Priority int    `json:"priority"`
+	Weight   int    `json:"weight"`
+	Port     int    `json:"port"`
+	Target   string `json:"target"`
 }
 
 // call 发送一次请求并解析 Cloudflare 的统一响应；任何错误都不含 Token。
@@ -194,6 +203,37 @@ func (c *cloudflareClient) Sync(ctx context.Context, domain string, ip netip.Add
 	patch := map[string]any{"content": ip.String(), "ttl": c.ttl, "proxied": c.proxied}
 	if err := c.call(ctx, http.MethodPatch, "/zones/"+zone+"/dns_records/"+record.ID, nil, patch, nil); err != nil {
 		return "", fmt.Errorf("更新 DNS 记录失败: %w", err)
+	}
+	return resultUpdated, nil
+}
+
+// SyncSRV 确保 SRV 记录 name 指向 target:port（优先级 0、权重 0）。SRV 记录不支持代理。
+func (c *cloudflareClient) SyncSRV(ctx context.Context, name, target string, port uint16) (string, error) {
+	zone, err := c.findZone(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	var existing []cfRecord
+	query := url.Values{"type": {"SRV"}, "name": {name}}
+	if err := c.call(ctx, http.MethodGet, "/zones/"+zone+"/dns_records", query, nil, &existing); err != nil {
+		c.forgetZone(name)
+		return "", fmt.Errorf("查询 SRV 记录失败: %w", err)
+	}
+	data := cfData{Port: int(port), Target: target}
+	desired := map[string]any{"type": "SRV", "name": name, "ttl": c.ttl, "data": data}
+	if len(existing) == 0 {
+		if err := c.call(ctx, http.MethodPost, "/zones/"+zone+"/dns_records", nil, desired, nil); err != nil {
+			return "", fmt.Errorf("创建 SRV 记录失败: %w", err)
+		}
+		return resultCreated, nil
+	}
+	record := existing[0]
+	if record.Data != nil && *record.Data == data && record.TTL == c.ttl {
+		return resultUnchanged, nil
+	}
+	if err := c.call(ctx, http.MethodPatch, "/zones/"+zone+"/dns_records/"+record.ID, nil,
+		map[string]any{"ttl": c.ttl, "data": data}, nil); err != nil {
+		return "", fmt.Errorf("更新 SRV 记录失败: %w", err)
 	}
 	return resultUpdated, nil
 }

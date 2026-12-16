@@ -147,13 +147,18 @@
                 </div>
               </div>
               <label class="check"><input type="checkbox" name="cf_proxied">通过 Cloudflare 代理（橙色云朵）</label>
+              <div class="field" id="cf-srv-field">
+                <label for="cf_srv_names">SRV 记录（可选）</label>
+                <textarea id="cf_srv_names" name="cf_srv_names" rows="2" spellcheck="false" placeholder="每行一个，例如 _http._tcp.home.example.com"></textarea>
+                <p class="help" id="cf-srv-help">仅在 IP 来源为 STUN 规则时可用：记录目标为第一个域名，端口取 STUN 映射端口，端口变化时自动更新。支持 SRV 的客户端（如 Minecraft）可直接用域名连接，无需记端口。</p>
+              </div>
             </div>
 
             <div class="ddns-provider webhook-config" data-provider="webhook">
               <div class="field">
                 <label for="wh_url">请求地址</label>
                 <input id="wh_url" name="wh_url" inputmode="url" maxlength="4096" autocomplete="off" placeholder="https://updates.example.com/api/set?host=#{domain}&amp;ip=#{ip}" aria-describedby="wh-vars-help">
-                <p class="help" id="wh-vars-help">地址、请求体和自定义请求头可使用 <code>#{ip}</code>、<code>#{domain}</code>、<code>#{ip_version}</code>（值为 ipv4 或 ipv6）。每个域名、每种 IP 版本单独发送一次请求。</p>
+                <p class="help" id="wh-vars-help">地址、请求体和自定义请求头可使用 <code>#{ip}</code>、<code>#{domain}</code>、<code>#{ip_version}</code>（值为 ipv4 或 ipv6）；IP 来源为 STUN 规则时还可用 <code>#{port}</code>、<code>#{address}</code>，端口变化也会重新发送。每个域名、每种 IP 版本单独发送一次请求。</p>
               </div>
               <div class="field-row">
                 <div class="field">

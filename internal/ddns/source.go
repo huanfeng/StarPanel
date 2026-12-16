@@ -125,6 +125,21 @@ func (r sourceResolver) fromInterface(name, version string) (netip.Addr, error) 
 	return netip.Addr{}, fmt.Errorf("本机不存在网卡 %q", name)
 }
 
+// port 返回规则来源当前的映射端口；其它来源没有端口，返回 0。
+func (r sourceResolver) port(src Source) uint16 {
+	if src.Type != "rule" || r.rules == nil {
+		return 0
+	}
+	for _, rule := range r.rules() {
+		if rule.ID == src.RuleID {
+			if endpoint, err := netip.ParseAddrPort(rule.Address); err == nil {
+				return endpoint.Port()
+			}
+		}
+	}
+	return 0
+}
+
 func (r sourceResolver) fromRule(id, version string) (netip.Addr, error) {
 	if version != "ipv4" {
 		return netip.Addr{}, errors.New("规则来源仅支持 IPv4")

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -59,6 +60,9 @@ type CloudflareConfig struct {
 	ZoneID   string  `json:"zone_id,omitempty"`
 	TTL      int     `json:"ttl,omitempty"`
 	Proxied  bool    `json:"proxied,omitempty"`
+	// SRVNames 为要同步的 SRV 记录名（如 _http._tcp.home.example.com），仅在来源为 STUN 规则时可用：
+	// 记录目标为任务的第一个域名，端口为 STUN 映射端口（对应 Lucky 用 STUN 变量更新 SRV）。
+	SRVNames []string `json:"srv_names,omitempty"`
 }
 
 // WebhookConfig 与 rules.Rule 中的 webhook_* 字段同构。
@@ -91,10 +95,11 @@ type PublicTask struct {
 }
 
 type PublicCloudflare struct {
-	APITokenSet bool   `json:"api_token_set"`
-	ZoneID      string `json:"zone_id,omitempty"`
-	TTL         int    `json:"ttl,omitempty"`
-	Proxied     bool   `json:"proxied,omitempty"`
+	APITokenSet bool     `json:"api_token_set"`
+	ZoneID      string   `json:"zone_id,omitempty"`
+	TTL         int      `json:"ttl,omitempty"`
+	Proxied     bool     `json:"proxied,omitempty"`
+	SRVNames    []string `json:"srv_names,omitempty"`
 }
 
 type PublicWebhook struct {
@@ -117,7 +122,7 @@ func (t Task) public() PublicTask {
 		Domains: slices.Clone(t.Domains), Interval: t.Interval, Source: t.Source,
 		Cloudflare: PublicCloudflare{
 			APITokenSet: t.Cloudflare.APIToken != nil, ZoneID: t.Cloudflare.ZoneID,
-			TTL: t.Cloudflare.TTL, Proxied: t.Cloudflare.Proxied,
+			TTL: t.Cloudflare.TTL, Proxied: t.Cloudflare.Proxied, SRVNames: t.Cloudflare.SRVNames,
 		},
 		Webhook: PublicWebhook{
 			URL: t.Webhook.URL, Method: t.Webhook.Method, Body: t.Webhook.Body,
@@ -317,6 +322,41 @@ func (t *Task) normalizeCloudflare() error {
 	if c.Proxied {
 		// 开启代理后 Cloudflare 强制使用自动 TTL。
 		c.TTL = 1
+	}
+	return t.normalizeSRV()
+}
+
+const maxSRVNames = 8
+
+// srvName 匹配 _服务._协议.主机名，例如 _minecraft._tcp.mc.example.com。
+var srvName = regexp.MustCompile(`^_[a-z0-9][a-z0-9-]{0,61}\._(tcp|udp|tls)\.(.+)$`)
+
+func (t *Task) normalizeSRV() error {
+	c := &t.Cloudflare
+	names := make([]string, 0, len(c.SRVNames))
+	for _, raw := range c.SRVNames {
+		name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+		if name == "" || slices.Contains(names, name) {
+			continue
+		}
+		match := srvName.FindStringSubmatch(name)
+		if match == nil || len(name) > 253 || !validDomain(match[2], false) {
+			return fmt.Errorf("SRV 记录名 %q 无效，格式如 _http._tcp.home.example.com", raw)
+		}
+		names = append(names, name)
+	}
+	if len(names) > maxSRVNames {
+		return fmt.Errorf("最多配置 %d 条 SRV 记录", maxSRVNames)
+	}
+	if len(names) > 0 && t.Source.Type != "rule" {
+		return errors.New("SRV 记录需要 STUN 规则作为 IP 来源，以获得映射端口")
+	}
+	if len(names) > 0 && strings.HasPrefix(t.Domains[0], "*.") {
+		return errors.New("SRV 记录的目标是第一个域名，第一个域名不能是通配符")
+	}
+	c.SRVNames = nil
+	if len(names) > 0 {
+		c.SRVNames = names
 	}
 	return nil
 }

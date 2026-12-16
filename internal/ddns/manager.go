@@ -433,9 +433,21 @@ func (r *runner) cycle(ctx context.Context, force bool) bool {
 			continue
 		}
 		r.observe(ctx, version, ip)
+		var port uint16
+		if version == "ipv4" {
+			port = m.resolver.port(r.task.Source)
+		}
+		// 已写入值：Webhook 会把端口一并发出（#{port}），端口变化也要重发；A/AAAA 记录只看 IP。
+		applied := ip.String()
+		if hook, ok := r.provider.(*webhookProvider); ok {
+			hook.port = port
+			if port != 0 {
+				applied = netip.AddrPortFrom(ip, port).String()
+			}
+		}
 		for _, domain := range r.task.Domains {
 			key := domain + "|" + recordType(ip)
-			if !force && r.applied[key] == ip.String() {
+			if !force && r.applied[key] == applied {
 				cached++
 				continue
 			}
@@ -457,7 +469,7 @@ func (r *runner) cycle(ctx context.Context, force bool) bool {
 				r.records[key] = rec
 				continue
 			}
-			r.applied[key] = ip.String()
+			r.applied[key] = applied
 			r.records[key] = RecordStatus{Domain: domain, Type: recordType(ip), IP: ip.String(), Result: result, UpdatedAt: now}
 			if result == resultUnchanged {
 				cached++
@@ -471,6 +483,9 @@ func (r *runner) cycle(ctx context.Context, force bool) bool {
 			}
 			m.record(ctx, e, "success", "updated", fmt.Sprintf("%s %s %s → %s", domain, recordType(ip), verb, ip))
 		}
+		s, c, f, failure := r.syncSRV(ctx, force, port)
+		synced, cached, failed = synced+s, cached+c, failed+f
+		failures = append(failures, failure...)
 	}
 	now := m.now().UTC()
 	if synced == 0 && failed == 0 && cached > 0 {
@@ -501,6 +516,46 @@ func (r *runner) cycle(ctx context.Context, force bool) bool {
 	return failed == 0
 }
 
+// syncSRV 把 STUN 映射端口写入 SRV 记录，目标为任务的第一个域名。
+func (r *runner) syncSRV(ctx context.Context, force bool, port uint16) (synced, cached, failed int, failures []string) {
+	cf, ok := r.provider.(*cloudflareClient)
+	if !ok || port == 0 || len(r.task.Cloudflare.SRVNames) == 0 {
+		return
+	}
+	m, e := r.m, r.e
+	target := r.task.Domains[0]
+	value := fmt.Sprintf("%s:%d", target, port)
+	for _, name := range r.task.Cloudflare.SRVNames {
+		key := name + "|SRV"
+		if !force && r.applied[key] == value {
+			cached++
+			continue
+		}
+		result, err := cf.SyncSRV(ctx, name, target, port)
+		now := m.now().UTC()
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			message := redact(fmt.Sprintf("%s SRV 更新失败: %v", name, err), r.task.secrets())
+			failures = append(failures, message)
+			failed++
+			m.record(ctx, e, "error", "error", message)
+			r.records[key] = RecordStatus{Domain: name, Type: "SRV", IP: value, Result: "error", Error: message}
+			continue
+		}
+		r.applied[key] = value
+		r.records[key] = RecordStatus{Domain: name, Type: "SRV", IP: value, Result: result, UpdatedAt: now}
+		if result == resultUnchanged {
+			cached++
+			continue
+		}
+		synced++
+		m.record(ctx, e, "success", "updated", fmt.Sprintf("%s SRV → %s", name, value))
+	}
+	return
+}
+
 // observe 记录检测到的 IP，变化时写入 ip_changed 事件。
 func (r *runner) observe(ctx context.Context, version string, ip netip.Addr) {
 	var previous string
@@ -529,12 +584,18 @@ func (r *runner) recordList() []RecordStatus {
 			}
 		}
 	}
+	for _, name := range r.task.Cloudflare.SRVNames {
+		if rec, ok := r.records[name+"|SRV"]; ok {
+			list = append(list, rec)
+		}
+	}
 	return list
 }
 
 type webhookProvider struct {
 	m    *Manager
 	task Task
+	port uint16 // 来源为 STUN 规则时的映射端口，供 #{port}/#{address} 使用
 }
 
 func (p *webhookProvider) Sync(ctx context.Context, domain string, ip netip.Addr) (string, error) {
@@ -544,7 +605,7 @@ func (p *webhookProvider) Sync(ctx context.Context, domain string, ip netip.Addr
 	}
 	update := publish.Update{
 		RuleID: p.task.ID, RuleName: p.task.Name, Event: "ddns_update", Transport: "ddns",
-		Address: ip.String(), Domain: domain, IPVersion: version, Checked: p.m.now().UTC(),
+		Address: ip.String(), Port: p.port, Domain: domain, IPVersion: version, Checked: p.m.now().UTC(),
 	}
 	hook := p.task.Webhook.toPublish()
 	observe := func(a publish.WebhookAttempt) {

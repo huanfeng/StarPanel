@@ -73,7 +73,8 @@ services:
 | 服务商 | 说明 |
 | --- | --- |
 | Cloudflare | 使用 API Token（需 Zone DNS 编辑权限），自动匹配 Zone，记录不存在时创建，内容、TTL、代理状态无变化则跳过。 |
-| Webhook | 复用 Webhook 请求模板，额外支持 `#{domain}` 和 `#{ip_version}`。每个域名、每种 IP 版本各发送一次。 |
+| Webhook | 复用 Webhook 请求模板，额外支持 `#{domain}` 和 `#{ip_version}`。每个域名、每种 IP 版本各发送一次。IP 来源为 STUN 规则时还可用 `#{port}`、`#{address}`，端口变化也会重新发送。 |
+| SRV 记录 | Cloudflare 任务的 IP 来源为 STUN 规则时，可填写 SRV 记录名（如 `_minecraft._tcp.mc.example.com`）。记录目标为第一个域名、端口为 STUN 映射端口，端口变化时自动更新。未配公网探针的规则获得映射即采用；配了探针的规则须验证通过。 |
 
 仅在 IP 变化时才调用服务商，失败按指数退避重试。同一域名不能出现在两个启用的 Cloudflare 任务中。数据保存在 `rules.json.ddns.json`。
 

@@ -564,6 +564,9 @@ function formState() {
     node.hidden = !on;
     for (const input of node.querySelectorAll("input, select, textarea")) input.disabled = !on;
   }
+  const srvAllowed = provider === "cloudflare" && sourceType === "rule";
+  byID("cf-srv-field").hidden = !srvAllowed;
+  control("cf_srv_names").disabled = !srvAllowed;
   if (provider === "webhook") {
     const method = control("wh_method").value;
     byID("wh-body-field").hidden = method === "GET";
@@ -597,6 +600,7 @@ function populateEditor(task) {
   control("cf_zone_id").value = cf.zone_id ?? "";
   control("cf_ttl").value = cf.ttl || 1;
   control("cf_proxied").checked = Boolean(cf.proxied);
+  control("cf_srv_names").value = (cf.srv_names ?? []).join("\n");
 
   control("wh_url").value = wh.url ?? "";
   control("wh_method").value = wh.method || "POST";
@@ -715,6 +719,7 @@ function taskFromForm() {
       zone_id: control("cf_zone_id").value.trim(),
       ttl,
       proxied: control("cf_proxied").checked,
+      srv_names: control("cf_srv_names").disabled ? [] : control("cf_srv_names").value.split(/[\s,]+/).map((name) => name.trim()).filter(Boolean),
     };
     const apiToken = control("cf_api_token").value.trim();
     const hadToken = Boolean(editingTask?.provider === "cloudflare" && editingTask.cloudflare?.api_token_set);
