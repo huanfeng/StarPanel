@@ -217,7 +217,7 @@ go run . web -tcp-listen 192.168.1.10:18080 -tcp-target 127.0.0.1:8080 `
 
 管理界面会显示保活状态、STUN 看到的公网 TCP 地址，以及外部 HTTPS 验证结果。先在测试域名上确认 A 记录指向观察到的 IP。关闭手机 Wi-Fi，用移动数据在浏览器打开界面显示的 HTTPS 地址，确认页面是目标服务。完成实测后，给同一条启动命令加上 `-webhook https://updates.example.com/nat`。工具会在每轮检查时自动验证新映射，成功后才发布该 IP 和端口。浏览器使用的端口以 STUN 观察且探针验证的端口为准。
 
-默认 TCP STUN 地址来自 Metered、腾讯云和 Cloudflare，可用 `-tcp-stun` 替换列表。也可在外部主机上运行 `go run . stun-tcp -listen :3478`，再把公网域名和端口传给 `-tcp-stun`。保活地址由 `-tcp-keepalive` 配置，需要支持 HTTP 持久连接，默认使用 `https://example.com/`。TCP 映射默认每 15 秒重新观察，可用 `-tcp-interval` 调整。
+默认 TCP STUN 地址来自 Metered、腾讯云和 Cloudflare，可用 `-tcp-stun` 替换列表。也可在外部主机上运行 `go run . stun-tcp -listen :3478`，再把公网域名和端口传给 `-tcp-stun`。保活地址由 `-tcp-keepalive` 配置，需要支持 HTTP 持久连接，默认使用 `https://www.baidu.com/`（国内访问快且稳定）。TCP 映射默认每 15 秒重新观察，可用 `-tcp-interval` 调整。检测失败（没拿到映射或保活失败）时，会先以 3 秒间隔快速重试 3 次，再回到正常间隔，以便映射丢失后尽快恢复。
 
 ## Webhook 和动态 DNS
 

@@ -500,6 +500,8 @@ func probeLabel(reason string) string {
 		return "启动检测"
 	case "periodic":
 		return "定时检测"
+	case "retry":
+		return "失败后快速重试"
 	default:
 		return "按需检测"
 	}

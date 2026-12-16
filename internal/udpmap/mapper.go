@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"easypanel/internal/stun"
+	"easypanel/internal/tcpmap"
 	"easypanel/internal/traffic"
 )
 
@@ -213,9 +214,10 @@ func (m *Mapper) receiveBinding(from netip.AddrPort, packet []byte) bool {
 }
 
 func (m *Mapper) maintain(ctx context.Context, cfg Config, report func(context.Context, Report)) {
-	ticker := time.NewTicker(cfg.Interval)
-	defer ticker.Stop()
+	timer := time.NewTimer(cfg.Interval)
+	defer timer.Stop()
 	reason := "initial"
+	failures := 0
 	for ctx.Err() == nil {
 		result := Report{Local: m.Addr().String(), Reason: reason}
 		if cfg.ProbeStarted != nil {
@@ -236,10 +238,16 @@ func (m *Mapper) maintain(ctx context.Context, cfg Config, report func(context.C
 		if report != nil && servers == m.servers.Load() {
 			report(ctx, result)
 		}
+		var wait time.Duration
+		wait, failures = tcpmap.NextWait(cfg.Interval, failures, result.Error != "" || (!cfg.ForwardOnly && !result.Mapped.IsValid()))
+		timer.Reset(wait)
 		select {
 		case <-ctx.Done():
-		case <-ticker.C:
+		case <-timer.C:
 			reason = "periodic"
+			if failures > 0 {
+				reason = "retry"
+			}
 		case <-m.checks:
 			reason = "requested"
 		}

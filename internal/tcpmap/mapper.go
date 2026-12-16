@@ -21,7 +21,8 @@ import (
 
 const (
 	DefaultServers   = "stun.relay.metered.ca:80,turn.cloud-rtc.com:80,turn.cloudflare.com:80"
-	DefaultKeepalive = "https://example.com/"
+	// DefaultKeepalive 需支持 HTTP 持久连接且从国内访问稳定；实测 baidu 首包约 50ms，example.com 约 1.3s。
+	DefaultKeepalive = "https://www.baidu.com/"
 )
 
 type Config struct {
@@ -176,9 +177,10 @@ func (m *Mapper) maintain(ctx context.Context, cfg Config, report func(context.C
 		Transport: transport, Timeout: 5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	ticker := time.NewTicker(cfg.Interval)
-	defer ticker.Stop()
+	timer := time.NewTimer(cfg.Interval)
+	defer timer.Stop()
 	reason := "initial"
+	failures := 0
 	for ctx.Err() == nil {
 		result := Report{Local: m.local.String(), Reason: reason}
 		if cfg.ProbeStarted != nil {
@@ -206,14 +208,40 @@ func (m *Mapper) maintain(ctx context.Context, cfg Config, report func(context.C
 		if servers == m.servers.Load() {
 			report(ctx, result)
 		}
+		var wait time.Duration
+		wait, failures = NextWait(cfg.Interval, failures, result.Error != "" || (!cfg.ForwardOnly && !result.Mapped.IsValid()))
+		timer.Reset(wait)
 		select {
 		case <-ctx.Done():
-		case <-ticker.C:
+		case <-timer.C:
 			reason = "periodic"
+			if failures > 0 {
+				reason = "retry"
+			}
 		case <-m.check:
 			reason = "requested"
 		}
 	}
+}
+
+// 失败后的快速重试：映射丢失或保活失败时，先以 FastRetryDelay 连续重试 FastRetries 次，
+// 再回到正常间隔。这里不做退避：TCP 保活连接和 UDP 的 STUN 请求本身就在维持 NAT 映射，
+// 拉长间隔只会让映射更容易过期。
+const (
+	FastRetries    = 3
+	FastRetryDelay = 3 * time.Second
+)
+
+// NextWait 根据本轮结果返回下次检测前的等待时间和更新后的连续失败次数。
+func NextWait(interval time.Duration, failures int, failed bool) (time.Duration, int) {
+	if !failed {
+		return interval, 0
+	}
+	failures++
+	if failures <= FastRetries && FastRetryDelay < interval {
+		return FastRetryDelay, failures
+	}
+	return interval, failures
 }
 
 func refreshKeeper(ctx context.Context, client *http.Client, endpoint string) error {
