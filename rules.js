@@ -134,6 +134,25 @@ function createButton(label, action, className) {
   return button;
 }
 
+// 流量与连接：收 = 从公网客户端收到并转给目标，发 = 从目标送回客户端。
+function formatBytes(value) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = Number(value) || 0;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  return (unit === 0 ? size : size.toFixed(size < 10 ? 2 : 1)) + " " + units[unit];
+}
+
+function trafficText(entry) {
+  const t = entry.traffic;
+  if (!t || (!t.total && !t.bytes_in && !t.bytes_out)) return entry.rule.bind_only ? "" : "暂无转发流量";
+  const unit = entry.rule.protocol === "udp" ? "会话" : "连接";
+  return `收 ${formatBytes(t.bytes_in)} · 发 ${formatBytes(t.bytes_out)} · ${unit} ${t.active ?? 0}（累计 ${t.total ?? 0}）`;
+}
+
 function createRuleRow(id) {
   const row = element("tr");
   const name = createButton("", (event) => showDetails(id, event.currentTarget), "rule-name");
@@ -147,6 +166,7 @@ function createRuleRow(id) {
   const local = element("span", "mono");
   const target = element("span", "endpoint-secondary mono");
   const mapped = element("span", "mono");
+  const usage = element("span", "endpoint-secondary traffic-line");
   const date = element("time", "date-cell");
   const open = createButton("详情", (event) => showDetails(id, event.currentTarget), "row-details");
   const check = createButton("检测", () => runAction(id, "check"), "row-check");
@@ -154,13 +174,13 @@ function createRuleRow(id) {
   actions.append(check, open);
   const type = element("span", "rule-type");
   type.append(kind, protocol);
-  const groups = [[name, type], [state], [local, target]];
+  const groups = [[name, type], [state], [local, target, usage]];
   if (!isForward) groups.push([mapped]);
   groups.push([date], [actions]);
   for (const children of groups) row.insertCell().append(...children);
   row.cells[2].dataset.caption = "本地监听 / 目标";
   if (!isForward) row.cells[3].dataset.caption = "公网映射";
-  return { row, name, kind, protocol, phase, enabled, local, target, mapped, date, open, check };
+  return { row, name, kind, protocol, phase, enabled, local, target, mapped, usage, date, open, check };
 }
 
 function fields(node, values) {
@@ -208,6 +228,7 @@ function updateRow(row, entry) {
   setText(row.local, status.local || rule.listen);
   setText(row.target, rule.bind_only ? "由路由器转发" : rule.target);
   setText(row.mapped, status.mapped || "—");
+  setText(row.usage, trafficText(entry));
   setText(row.date, formatTime(status.checked_at) || "—");
   row.date.dateTime = status.checked_at || "";
 }
@@ -441,6 +462,7 @@ function updateDetails() {
     ...(isForward ? [] : [["验证", status.verification || "—"]]), ["网卡", status.network || rule.interface], ["探测服务器", status.observer],
     ["保活", status.keepalive], ["NAT-PMP 网关", status.gateway || rule.natpmp_gateway],
     ["Webhook", status.webhook || ((rule.webhook_url || rule.webhook_global) && ((rule.webhook_global ? globalWebhook.webhook_trigger : rule.webhook_trigger) === "mapped" ? "等待 STUN 公网映射" : "等待公网验证"))],
+    ["流量", trafficText(entry)],
     ["错误", status.error],
     ["最近检测", formatTime(status.checked_at) || "—"], ["状态更新", formatTime(status.updated_at)],
   ];

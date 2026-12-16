@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"easypanel/internal/stun"
+	"easypanel/internal/traffic"
 )
 
 const (
@@ -33,6 +34,8 @@ type Config struct {
 	Activity     func(string)
 	ProbeStarted func(reason string)
 	ProbeAttempt func(server string, attempt int, err error)
+	// Traffic 可选，统计转发的流量与会话数。
+	Traffic *traffic.Counters
 }
 
 type Report struct {
@@ -53,6 +56,7 @@ type binding struct {
 type peer struct {
 	upstream *net.UDPConn
 	lastSeen time.Time
+	closed   func()
 }
 
 type Mapper struct {
@@ -63,6 +67,7 @@ type Mapper struct {
 	workers sync.WaitGroup
 	checks  chan struct{}
 	servers atomic.Pointer[[]string]
+	traffic *traffic.Counters
 
 	mu       sync.Mutex
 	bindings map[[12]byte]binding
@@ -108,7 +113,7 @@ func Start(parent context.Context, cfg Config, report func(context.Context, Repo
 	}
 	ctx, cancel := context.WithCancel(parent)
 	m := &Mapper{
-		conn: conn, target: target, cancel: cancel, done: ctx.Done(),
+		conn: conn, target: target, cancel: cancel, done: ctx.Done(), traffic: cfg.Traffic,
 		checks:   make(chan struct{}, 1),
 		bindings: make(map[[12]byte]binding), peers: make(map[netip.AddrPort]*peer),
 	}
@@ -356,7 +361,7 @@ func (m *Mapper) forwardPacket(ctx context.Context, from netip.AddrPort, packet 
 			}
 			return
 		}
-		session = &peer{upstream: upstream}
+		session = &peer{upstream: upstream, closed: m.traffic.Open()}
 		m.peers[from] = session
 		m.workers.Go(func() { m.relayBack(from, session) })
 	}
@@ -366,7 +371,9 @@ func (m *Mapper) forwardPacket(ctx context.Context, from netip.AddrPort, packet 
 		activity("UDP session from " + from.String())
 	}
 	_ = session.upstream.SetWriteDeadline(time.Now().Add(time.Second))
-	if _, err := session.upstream.Write(packet); err != nil {
+	if n, err := session.upstream.Write(packet); err == nil {
+		m.traffic.AddIn(n)
+	} else {
 		m.closePeer(from, session)
 		if activity != nil {
 			activity("UDP target forwarding: " + err.Error())
@@ -385,6 +392,7 @@ func (m *Mapper) relayBack(from netip.AddrPort, session *peer) {
 		if _, err = m.conn.WriteToUDPAddrPort(buffer[:n], from); err != nil {
 			return
 		}
+		m.traffic.AddOut(n)
 	}
 }
 
@@ -395,6 +403,7 @@ func (m *Mapper) closePeer(from netip.AddrPort, session *peer) {
 	}
 	m.mu.Unlock()
 	_ = session.upstream.Close()
+	session.closed()
 }
 
 func (m *Mapper) expirePeers(ctx context.Context) {

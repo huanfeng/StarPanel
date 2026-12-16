@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"easypanel/internal/publish"
+	"easypanel/internal/traffic"
 )
 
 var ErrNotFound = errors.New("规则不存在")
@@ -27,8 +28,9 @@ type Options struct {
 }
 
 type View struct {
-	Rule   PublicRule `json:"rule"`
-	Status Status     `json:"status"`
+	Rule    PublicRule       `json:"rule"`
+	Status  Status           `json:"status"`
+	Traffic traffic.Snapshot `json:"traffic"`
 }
 
 type PublicRule struct {
@@ -54,11 +56,13 @@ type Status struct {
 }
 
 type entry struct {
-	rule   Rule
-	status Status
-	cancel context.CancelFunc
-	done   chan struct{}
-	check  chan struct{}
+	// traffic 统计该规则自本次启动（或最近一次保存）以来的转发流量与连接数。
+	traffic *traffic.Counters
+	rule    Rule
+	status  Status
+	cancel  context.CancelFunc
+	done    chan struct{}
+	check   chan struct{}
 }
 
 type binding struct {
@@ -131,7 +135,7 @@ func snapshot(e *entry) View {
 		slices.Sort(public.WebhookHeaderNames)
 	}
 	public.WebhookBearerToken, public.WebhookHeaders = nil, nil
-	view := View{public, e.status}
+	view := View{public, e.status, e.traffic.Snapshot()}
 	view.Rule.STUNServers = append([]string{}, rule.STUNServers...)
 	return view
 }
@@ -314,7 +318,7 @@ func (m *Manager) RefreshDefaultServers(protocol string) {
 
 func (m *Manager) start(rule Rule) *entry {
 	ctx, cancel := context.WithCancel(m.ctx)
-	e := &entry{rule: rule, cancel: cancel, done: make(chan struct{}), check: make(chan struct{}, 1)}
+	e := &entry{rule: rule, cancel: cancel, done: make(chan struct{}), check: make(chan struct{}, 1), traffic: new(traffic.Counters)}
 	e.status = Status{Phase: "disabled", UpdatedAt: time.Now().UTC()}
 	if rule.Enabled {
 		e.status.Phase = "starting"

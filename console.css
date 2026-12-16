@@ -290,6 +290,7 @@ dialog::backdrop { background: #12213a66; }
 .webhook-test { min-width: 0; padding: 13px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); }
 .webhook-test summary { font-weight: 650; cursor: pointer; }
 .webhook-test-body { display: grid; gap: 10px; margin-top: 8px; }
+.traffic-line { display: block; font-size: 12px; color: var(--muted, #6b7280); }
 .webhook-global-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .webhook-global-actions .help { flex-basis: 100%; margin: 0; }
 .webhook-test-controls { display: flex; flex-wrap: wrap; align-items: start; gap: 8px 12px; }

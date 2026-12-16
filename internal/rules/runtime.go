@@ -343,7 +343,7 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 		r.mapper, err = tcpmap.Start(ctx, tcpmap.Config{Listen: endpoint.String(), Target: target, Servers: servers,
 			Keepalive: keeper, Interval: interval, CertFile: rule.TLSCert, KeyFile: rule.TLSKey,
 			BindOnly: rule.BindOnly, ForwardOnly: rule.Mode == "forward", Activity: activity,
-			ProbeStarted: probeStarted, ProbeAttempt: probeAttempt},
+			ProbeStarted: probeStarted, ProbeAttempt: probeAttempt, Traffic: e.traffic},
 			func(ctx context.Context, s tcpmap.Report) {
 				keepalive := ""
 				if rule.Mode == "stun" {
@@ -361,7 +361,7 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 		}
 		r.mapper, err = udpmap.Start(ctx, udpmap.Config{Listen: endpoint.String(), Target: target, Servers: servers,
 			Interval: interval, VerifyKey: verifyKey, ForwardOnly: rule.Mode == "forward", Activity: activity,
-			ProbeStarted: probeStarted, ProbeAttempt: probeAttempt},
+			ProbeStarted: probeStarted, ProbeAttempt: probeAttempt, Traffic: e.traffic},
 			func(ctx context.Context, s udpmap.Report) {
 				keepalive := ""
 				if s.Mapped.IsValid() {

@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"easypanel/internal/stun"
+	"easypanel/internal/traffic"
 )
 
 const (
@@ -37,6 +37,8 @@ type Config struct {
 	Activity     func(string)
 	ProbeStarted func(reason string)
 	ProbeAttempt func(server string, attempt int, err error)
+	// Traffic 可选，统计转发的流量与连接数。
+	Traffic *traffic.Counters
 }
 
 type Report struct {
@@ -126,7 +128,7 @@ func Start(parent context.Context, cfg Config, report func(context.Context, Repo
 	servers := slices.Clone(cfg.Servers)
 	mapper.servers.Store(&servers)
 	if listener != nil {
-		mapper.workers.Go(func() { mapper.forward(ctx, target.String(), cfg.Activity) })
+		mapper.workers.Go(func() { mapper.forward(ctx, target.String(), cfg.Activity, cfg.Traffic) })
 	}
 	mapper.workers.Go(func() { mapper.maintain(ctx, cfg, report) })
 	return mapper, nil
@@ -276,7 +278,7 @@ func (m *Mapper) observeAt(parent context.Context, server string) (netip.AddrPor
 	return stun.ExchangeTCP(conn)
 }
 
-func (m *Mapper) forward(ctx context.Context, target string, activity func(string)) {
+func (m *Mapper) forward(ctx context.Context, target string, activity func(string), counters *traffic.Counters) {
 	stop := context.AfterFunc(ctx, func() { _ = m.listener.Close() })
 	defer stop()
 	var connections sync.WaitGroup
@@ -292,7 +294,7 @@ func (m *Mapper) forward(ctx context.Context, target string, activity func(strin
 		case slots <- struct{}{}:
 			connections.Go(func() {
 				defer func() { <-slots }()
-				forwardConnection(ctx, client, target, activity)
+				forwardConnection(ctx, client, target, activity, counters)
 			})
 		default:
 			_ = client.Close()
@@ -300,7 +302,7 @@ func (m *Mapper) forward(ctx context.Context, target string, activity func(strin
 	}
 }
 
-func forwardConnection(ctx context.Context, client net.Conn, target string, activity func(string)) {
+func forwardConnection(ctx context.Context, client net.Conn, target string, activity func(string), counters *traffic.Counters) {
 	defer client.Close()
 	if secured, ok := client.(*tls.Conn); ok {
 		handshakeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -325,14 +327,15 @@ func forwardConnection(ctx context.Context, client net.Conn, target string, acti
 		activity("TCP 转发目标连接成功")
 	}
 	defer upstream.Close()
+	defer counters.Open()()
 	stop := context.AfterFunc(ctx, func() {
 		_ = client.Close()
 		_ = upstream.Close()
 	})
 	defer stop()
 
-	halfClose := func(dst, source net.Conn) {
-		if _, err := io.Copy(dst, source); err == nil {
+	halfClose := func(dst, source net.Conn, add func(int)) {
+		if _, err := traffic.Copy(dst, source, add); err == nil {
 			if err := dst.(interface{ CloseWrite() error }).CloseWrite(); err == nil {
 				return
 			}
@@ -341,7 +344,7 @@ func forwardConnection(ctx context.Context, client net.Conn, target string, acti
 		_ = source.Close()
 	}
 	var upload sync.WaitGroup
-	upload.Go(func() { halfClose(upstream, client) })
-	halfClose(client, upstream)
+	upload.Go(func() { halfClose(upstream, client, counters.AddIn) })
+	halfClose(client, upstream, counters.AddOut)
 	upload.Wait()
 }
