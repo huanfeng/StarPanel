@@ -226,7 +226,7 @@ function updateRow(row, entry) {
   row.protocol.classList.toggle("udp", rule.protocol === "udp");
   renderPhase(row.phase, entry);
   setText(row.local, status.local || rule.listen);
-  setText(row.target, rule.bind_only ? "由路由器转发" : rule.target);
+  setText(row.target, rule.bind_only ? (rule.upnp && rule.target ? "路由器转发 → " + rule.target : "由路由器转发") : rule.target);
   setText(row.mapped, status.mapped || "—");
   setText(row.usage, trafficText(entry));
   setText(row.date, formatTime(status.checked_at) || "—");
@@ -544,11 +544,13 @@ function control(name) {
 function fieldState() {
   const stun = !isForward;
   const tcp = control("protocol").value === "tcp";
-  const bindOnly = stun && tcp && control("bind_only").checked;
-  byID("bind-only-field").hidden = !stun || !tcp;
-  byID("target-field").hidden = bindOnly;
-  control("target").required = !bindOnly;
-  control("target").disabled = bindOnly;
+  const bindOnly = stun && control("bind_only").checked;
+  const upnpTarget = bindOnly && control("upnp").checked;
+  byID("bind-only-field").hidden = !stun;
+  byID("bind-only-help").hidden = !bindOnly;
+  byID("target-field").hidden = bindOnly && !upnpTarget;
+  control("target").required = !bindOnly || upnpTarget;
+  control("target").disabled = bindOnly && !upnpTarget;
   byID("natpmp-field").hidden = !stun;
   byID("upnp-field").hidden = !stun;
   control("upnp").disabled = !stun;
@@ -743,7 +745,7 @@ function ruleFromForm() {
   }
   rule.mode = pageMode;
   rule.enabled = control("enabled").checked;
-  rule.bind_only = rule.mode === "stun" && rule.protocol === "tcp" && control("bind_only").checked;
+  rule.bind_only = rule.mode === "stun" && control("bind_only").checked;
   rule.firewall_auto = control("firewall_auto").checked;
   rule.upnp = rule.mode === "stun" && control("upnp").checked;
   rule.verify_disabled = rule.mode === "stun" && control("verify_disabled").checked;
@@ -759,8 +761,9 @@ function ruleFromForm() {
   if (!rule.name) throw new Error("请输入规则名称。");
   if (!listen || !ipv4(listen.host)) throw new Error("监听地址须为 IPv4:端口。");
   if (listen.host === "0.0.0.0" && !rule.interface) throw new Error("监听 0.0.0.0 时请选择网卡。");
-  if (listen.port === 0 && rule.bind_only) throw new Error("仅建立 TCP 映射需要使用固定端口。");
-  if (!rule.bind_only && !endpoint(rule.target)?.port) throw new Error("请输入有效的转发目标 host:port。");
+  if (listen.port === 0 && rule.bind_only) throw new Error("仅建立映射需要使用固定监听端口。");
+  if ((!rule.bind_only || rule.upnp) && !endpoint(rule.target)?.port) throw new Error("请输入有效的转发目标 host:port。");
+  if (rule.bind_only && rule.upnp && !ipv4(endpoint(rule.target).host)) throw new Error("配合 UPnP 时转发目标须为局域网 IPv4:端口。");
   if (rule.natpmp_gateway && !ipv4(rule.natpmp_gateway)) throw new Error("NAT-PMP 网关须为 IPv4 地址。");
   if (rule.upnp_gateway && !ipv4(rule.upnp_gateway)) throw new Error("UPnP 网关须为 IPv4 地址，留空自动发现。");
   if (rule.stun_servers.some((server) => !endpoint(server)?.port)) throw new Error("请为每台 STUN 服务器填写有效的 host:port。");

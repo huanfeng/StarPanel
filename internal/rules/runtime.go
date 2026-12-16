@@ -366,7 +366,7 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 			verifyKey = m.opts.VerifyKey
 		}
 		r.mapper, err = udpmap.Start(ctx, udpmap.Config{Listen: endpoint.String(), Target: target, Servers: servers,
-			Interval: interval, VerifyKey: verifyKey, ForwardOnly: rule.Mode == "forward", Activity: activity,
+			Interval: interval, VerifyKey: verifyKey, ForwardOnly: rule.Mode == "forward", BindOnly: rule.BindOnly, Activity: activity,
 			ProbeStarted: probeStarted, ProbeAttempt: probeAttempt, Traffic: e.traffic,
 			MaxPeers: rule.maxConnections()},
 			func(ctx context.Context, s udpmap.Report) {
@@ -429,9 +429,16 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 			gateway = netip.MustParseAddr(rule.UPnPGateway)
 		}
 		var online bool
-		r.upnp, err = upnp.Start(ctx, upnp.Options{Source: local.Addr(), Gateway: gateway, Protocol: rule.Protocol,
-			Port: local.Port(), Description: "EasyPanel " + rule.Name}, func(err error) {
-			text, level := fmt.Sprintf("UPnP 已映射外部端口 %d", local.Port()), "success"
+		options := upnp.Options{Source: local.Addr(), Gateway: gateway, Protocol: rule.Protocol,
+			Port: local.Port(), Description: "EasyPanel " + rule.Name}
+		destination := local.String()
+		if rule.BindOnly {
+			// 只打洞不转发：路由器把外部端口直接转给目标服务（Lucky 的「自定义 UPnP 内部端口」）。
+			options.Internal = netip.MustParseAddrPort(rule.Target)
+			destination = rule.Target
+		}
+		r.upnp, err = upnp.Start(ctx, options, func(err error) {
+			text, level := fmt.Sprintf("UPnP 已映射外部端口 %d → %s", local.Port(), destination), "success"
 			if err != nil {
 				text, level = "UPnP 失败："+err.Error(), "error"
 			}

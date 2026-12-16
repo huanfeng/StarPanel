@@ -42,7 +42,7 @@ func newFakeIGD(t *testing.T) *fakeIGD {
 		if action == "AddPortMapping" {
 			lease := between(body, "<NewLeaseDuration>", "</NewLeaseDuration>")
 			record += " lease=" + lease + " client=" + between(body, "<NewInternalClient>", "</NewInternalClient>") +
-				" port=" + between(body, "<NewExternalPort>", "</NewExternalPort>") + " proto=" + between(body, "<NewProtocol>", "</NewProtocol>")
+				" port=" + between(body, "<NewExternalPort>", "</NewExternalPort>") + " iport=" + between(body, "<NewInternalPort>", "</NewInternalPort>") + " proto=" + between(body, "<NewProtocol>", "</NewProtocol>")
 			f.mu.Lock()
 			fail725, conflict := f.only725 && lease != "0", f.conflict
 			f.mu.Unlock()
@@ -102,7 +102,7 @@ func TestLeaseAddsMappingAndDeletesOnClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := next(t, f.callsSeen); got != "AddPortMapping lease=600 client=192.168.1.10 port=15400 proto=TCP" {
+	if got := next(t, f.callsSeen); got != "AddPortMapping lease=600 client=192.168.1.10 port=15400 iport=15400 proto=TCP" {
 		t.Fatalf("unexpected call %q", got)
 	}
 	if err := <-reports; err != nil {
@@ -150,18 +150,27 @@ func TestPermanentLeaseFallbackAndConflictMessage(t *testing.T) {
 
 func TestParseSSDPFiltersByGateway(t *testing.T) {
 	packet := []byte("HTTP/1.1 200 OK\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nLOCATION: http://192.168.1.1:5000/rootDesc.xml\r\n\r\n")
-	if loc, ok := parseSSDP(packet, netip.Addr{}); !ok || loc != "http://192.168.1.1:5000/rootDesc.xml" {
+	router := netip.MustParseAddr("192.168.1.1")
+	if loc, ok := parseSSDP(packet, router, netip.Addr{}); !ok || loc != "http://192.168.1.1:5000/rootDesc.xml" {
 		t.Fatalf("parse: %q %v", loc, ok)
 	}
-	if _, ok := parseSSDP(packet, netip.MustParseAddr("192.168.1.1")); !ok {
+	if _, ok := parseSSDP(packet, router, router); !ok {
 		t.Fatal("matching gateway rejected")
 	}
-	if _, ok := parseSSDP(packet, netip.MustParseAddr("192.168.1.254")); ok {
+	if _, ok := parseSSDP(packet, router, netip.MustParseAddr("192.168.1.254")); ok {
 		t.Fatal("other gateway accepted")
 	}
 	other := []byte("HTTP/1.1 200 OK\r\nST: upnp:rootdevice\r\nLOCATION: http://192.168.1.1/x.xml\r\n\r\n")
-	if _, ok := parseSSDP(other, netip.Addr{}); ok {
+	if _, ok := parseSSDP(other, router, netip.Addr{}); ok {
 		t.Fatal("non-IGD response accepted")
+	}
+	// LOCATION 指向的主机必须是发出响应的那台，且必须是局域网地址。
+	if _, ok := parseSSDP(packet, netip.MustParseAddr("192.168.1.66"), netip.Addr{}); ok {
+		t.Fatal("LOCATION pointing to another host accepted")
+	}
+	public := []byte("HTTP/1.1 200 OK\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nLOCATION: http://8.8.8.8/x.xml\r\n\r\n")
+	if _, ok := parseSSDP(public, netip.MustParseAddr("8.8.8.8"), netip.Addr{}); ok {
+		t.Fatal("public LOCATION accepted")
 	}
 }
 
@@ -175,5 +184,53 @@ func TestStartValidation(t *testing.T) {
 		if _, err := Start(t.Context(), opts, nil); err == nil {
 			t.Errorf("accepted %+v", opts)
 		}
+	}
+}
+
+func TestInternalTargetForBindOnly(t *testing.T) {
+	f := newFakeIGD(t)
+	lease, err := start(t.Context(), Options{
+		Source: netip.MustParseAddr("192.168.1.10"), Protocol: "udp", Port: 41000,
+		Internal: netip.MustParseAddrPort("192.168.1.20:6881"),
+	}, f.locator(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := next(t, f.callsSeen)
+	lease.Close()
+	if !strings.Contains(got, "client=192.168.1.20") || !strings.Contains(got, "port=41000 iport=6881") {
+		t.Fatalf("unexpected mapping %q", got)
+	}
+}
+
+func TestConflictDoesNotDeleteOthersMapping(t *testing.T) {
+	g := newFakeIGD(t)
+	g.conflict = true
+	reports := make(chan error, 8)
+	lease, err := start(t.Context(), Options{Source: netip.MustParseAddr("192.168.1.10"), Protocol: "tcp", Port: 80},
+		g.locator(), func(err error) { reports <- err })
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-reports
+	lease.Close()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, call := range g.calls {
+		if call == "DeletePortMapping" {
+			t.Fatal("deleted a mapping this process never owned")
+		}
+	}
+}
+
+func TestDescribeRejectsForeignControlURL(t *testing.T) {
+	foreign := strings.Replace(description, "<controlURL>/ctl</controlURL>", "<controlURL>http://169.254.169.254/latest</controlURL>", 1)
+	badType := strings.Replace(description, "WANIPConnection:1", "WANIPConnection:1x", 1)
+	for name, body := range map[string]string{"外部控制地址": foreign, "服务类型不符": badType} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) }))
+		if _, err := describe(t.Context(), server.URL+"/desc.xml"); err == nil {
+			t.Errorf("%s 应被拒绝", name)
+		}
+		server.Close()
 	}
 }

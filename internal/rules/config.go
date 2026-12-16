@@ -99,8 +99,19 @@ func (r *Rule) normalize() error {
 		return errors.New("监听地址必须是 IPv4:端口，使用 0.0.0.0 时须选择网卡")
 	}
 	if r.BindOnly {
-		if r.Mode != "stun" || r.Protocol != "tcp" || listen.Port() == 0 {
-			return errors.New("仅映射模式需要固定端口的 TCP STUN 规则")
+		// 只打洞不转发：入站流量由路由器直接转给目标，所以本地端口必须固定。
+		if r.Mode != "stun" || listen.Port() == 0 {
+			return errors.New("仅映射模式需要固定端口的 STUN 规则")
+		}
+		if r.UPnP {
+			// 配合 UPnP 时由路由器转发到目标服务，目标须是局域网 IPv4 字面地址。
+			target, err := netip.ParseAddrPort(r.Target)
+			if err != nil || !target.Addr().Is4() || target.Port() == 0 ||
+				(!target.Addr().IsPrivate() && !target.Addr().IsLinkLocalUnicast()) {
+				return errors.New("仅映射模式配合 UPnP 时，转发目标须为局域网 IPv4:端口，由路由器转发到该地址")
+			}
+		} else if r.Target != "" && !validHostPort(r.Target) {
+			return errors.New("转发目标必须是主机:端口，且端口大于 0")
 		}
 	} else if !validHostPort(r.Target) {
 		return errors.New("转发目标必须是主机:端口，且端口大于 0")

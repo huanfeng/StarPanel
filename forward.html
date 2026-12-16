@@ -166,7 +166,8 @@
               <p class="help" id="listen-help">输入本机 IPv4 和端口。使用 0.0.0.0 时须在「网络与验证」中选择网卡。</p>
             </div>
             <div class="field" id="target-field"><label for="target">转发目标</label><input id="target" name="target" inputmode="url" required placeholder="127.0.0.1:8080"></div>
-            <label class="check" id="bind-only-field"><input type="checkbox" name="bind_only">仅建立 TCP 映射，由路由器转发</label>
+            <label class="check" id="bind-only-field"><input type="checkbox" name="bind_only">仅建立映射，由路由器转发（不使用内置转发，需固定监听端口）</label>
+            <p class="help" id="bind-only-help" hidden>同时勾选 UPnP 时，填写的转发目标须为局域网 IPv4:端口，路由器会把外部端口直接转到该地址；未勾选 UPnP 时需在路由器上手动配置端口转发。</p>
           </section>
         </div>
         <div id="advanced" class="editor-section-grid" data-form-pane="network" hidden>

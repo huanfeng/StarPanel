@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -41,8 +42,18 @@ type Options struct {
 	Source      netip.Addr // 本机监听的 IPv4，作为 NewInternalClient
 	Gateway     netip.Addr // 可选
 	Protocol    string     // tcp 或 udp
-	Port        uint16     // 外部端口 = 内部端口
+	Port        uint16     // 外部端口；未指定 Internal 时也是内部端口
 	Description string
+	// Internal 可选：把外部端口转到另一台主机或另一个端口（只打洞不转发时指向目标服务）。
+	// 留空时映射到 Source:Port。
+	Internal netip.AddrPort
+}
+
+func (o Options) internal() netip.AddrPort {
+	if o.Internal.IsValid() {
+		return o.Internal
+	}
+	return netip.AddrPortFrom(o.Source, o.Port)
 }
 
 // Start 在后台建立并续约映射。report 在每次尝试后调用，不得阻塞或调用 Close。
@@ -59,6 +70,9 @@ func start(ctx context.Context, opts Options, locate locator, report func(error)
 	}
 	if !opts.Source.Is4() || opts.Source.IsUnspecified() || opts.Port == 0 {
 		return nil, errors.New("UPnP 需要具体的本机 IPv4 地址和非零端口")
+	}
+	if opts.Internal.IsValid() && (!opts.Internal.Addr().Is4() || opts.Internal.Port() == 0) {
+		return nil, errors.New("UPnP 内部地址必须是 IPv4:端口")
 	}
 	if opts.Gateway.IsValid() && !opts.Gateway.Is4() {
 		return nil, errors.New("UPnP 网关必须是 IPv4 地址")
@@ -84,8 +98,11 @@ func (l *Lease) Close() {
 func maintain(ctx context.Context, opts Options, locate locator, report func(error)) {
 	var gw *gateway
 	permanent := false
+	// owned 只在本进程的 AddPortMapping 成功后为 true；只删除自己建立的映射，
+	// 避免在端口冲突（718）时把其他设备的同号映射删掉。
+	owned := false
 	defer func() {
-		if gw != nil {
+		if gw != nil && owned {
 			release, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = gw.deleteMapping(release, opts)
 			cancel()
@@ -109,8 +126,15 @@ func maintain(ctx context.Context, opts Options, locate locator, report func(err
 				permanent = true
 				err = gw.addMapping(ctx, opts, 0)
 			}
-			if err != nil && !errors.As(err, &fault) {
-				gw = nil // 网关不可达：下次重新发现
+			switch {
+			case err == nil:
+				owned = true
+			case errors.As(err, &fault):
+				if fault.Code == 718 {
+					owned = false // 该端口现属于其他设备
+				}
+			default:
+				gw, owned = nil, false // 网关不可达：下次重新发现；无法确认映射仍归我们
 			}
 		}
 		if err != nil {
@@ -161,21 +185,22 @@ func discover(ctx context.Context, source, want netip.Addr) (string, error) {
 	_ = conn.SetReadDeadline(deadline)
 	buffer := make([]byte, 4096)
 	for {
-		n, _, err := conn.ReadFromUDP(buffer)
+		n, from, err := conn.ReadFromUDPAddrPort(buffer)
 		if err != nil {
 			if want.IsValid() {
 				return "", fmt.Errorf("未在 %s 发现 UPnP 网关，请确认路由器已开启 UPnP", want)
 			}
 			return "", errors.New("未发现 UPnP 网关，请确认路由器已开启 UPnP")
 		}
-		if location, ok := parseSSDP(buffer[:n], want); ok {
+		if location, ok := parseSSDP(buffer[:n], from.Addr().Unmap(), want); ok {
 			return location, nil
 		}
 	}
 }
 
-// parseSSDP 从 SSDP 响应中取出 IGD 的 LOCATION；指定网关时只接受该主机。
-func parseSSDP(packet []byte, want netip.Addr) (string, bool) {
+// parseSSDP 从 SSDP 响应中取出 IGD 的 LOCATION。LOCATION 的主机必须就是发出该响应的
+// 局域网地址（防止伪造的响应把请求引向其他主机）；指定网关时只接受该主机。
+func parseSSDP(packet []byte, from, want netip.Addr) (string, bool) {
 	response, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(packet)), nil)
 	if err != nil {
 		return "", false
@@ -189,14 +214,19 @@ func parseSSDP(packet []byte, want netip.Addr) (string, bool) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return "", false
 	}
-	if want.IsValid() {
-		host, err := netip.ParseAddr(u.Hostname())
-		if err != nil || host != want {
-			return "", false
-		}
+	host, err := netip.ParseAddr(u.Hostname())
+	if err != nil || host != from || !lanIPv4(host) || (want.IsValid() && host != want) {
+		return "", false
 	}
 	return location, true
 }
+
+func lanIPv4(addr netip.Addr) bool {
+	return addr.Is4() && (addr.IsPrivate() || addr.IsLinkLocalUnicast())
+}
+
+// WAN 连接服务类型，例如 urn:schemas-upnp-org:service:WANIPConnection:1。
+var wanService = regexp.MustCompile(`^urn:schemas-upnp-org:service:WAN(IP|PPP)Connection:[0-9]+$`)
 
 type gateway struct {
 	control     string
@@ -221,7 +251,7 @@ type service struct {
 
 func (d device) find() (service, bool) {
 	for _, s := range d.Services {
-		if strings.Contains(s.ServiceType, ":WANIPConnection:") || strings.Contains(s.ServiceType, ":WANPPPConnection:") {
+		if wanService.MatchString(strings.TrimSpace(s.ServiceType)) {
 			return s, true
 		}
 	}
@@ -234,7 +264,14 @@ func (d device) find() (service, bool) {
 }
 
 func describe(ctx context.Context, location string) (*gateway, error) {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{
+		Timeout:       5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	locationURL, err := url.Parse(location)
+	if err != nil {
+		return nil, fmt.Errorf("UPnP 设备地址无效: %w", err)
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
 	if err != nil {
 		return nil, err
@@ -263,11 +300,15 @@ func describe(ctx context.Context, location string) (*gateway, error) {
 	if err != nil {
 		return nil, fmt.Errorf("UPnP 设备地址无效: %w", err)
 	}
-	controlURL, err := baseURL.Parse(svc.ControlURL)
+	controlURL, err := baseURL.Parse(strings.TrimSpace(svc.ControlURL))
 	if err != nil {
 		return nil, fmt.Errorf("UPnP 控制地址无效: %w", err)
 	}
-	return &gateway{control: controlURL.String(), serviceType: svc.ServiceType, client: client}, nil
+	// 控制地址必须与已校验的描述文档同一主机，不能借 URLBase/controlURL 指向别处。
+	if (controlURL.Scheme != "http" && controlURL.Scheme != "https") || controlURL.Hostname() != locationURL.Hostname() || controlURL.User != nil {
+		return nil, errors.New("UPnP 控制地址与网关不一致，已拒绝")
+	}
+	return &gateway{control: controlURL.String(), serviceType: strings.TrimSpace(svc.ServiceType), client: client}, nil
 }
 
 func (g *gateway) addMapping(ctx context.Context, opts Options, lease int) error {
@@ -275,8 +316,8 @@ func (g *gateway) addMapping(ctx context.Context, opts Options, lease int) error
 		{"NewRemoteHost", ""},
 		{"NewExternalPort", strconv.Itoa(int(opts.Port))},
 		{"NewProtocol", opts.Protocol},
-		{"NewInternalPort", strconv.Itoa(int(opts.Port))},
-		{"NewInternalClient", opts.Source.String()},
+		{"NewInternalPort", strconv.Itoa(int(opts.internal().Port()))},
+		{"NewInternalClient", opts.internal().Addr().String()},
 		{"NewEnabled", "1"},
 		{"NewPortMappingDescription", opts.Description},
 		{"NewLeaseDuration", strconv.Itoa(lease)},

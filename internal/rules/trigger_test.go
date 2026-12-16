@@ -30,3 +30,27 @@ func TestMaxConnectionsValidation(t *testing.T) {
 		t.Fatalf("default value should be stored as 0: %d %v", r.MaxConnections, err)
 	}
 }
+
+func TestBindOnlyRules(t *testing.T) {
+	base := Rule{Name: "r", Mode: "stun", Listen: "192.168.1.10:41000"}
+	cases := []struct {
+		name string
+		edit func(*Rule)
+		ok   bool
+	}{
+		{"UDP 只打洞", func(r *Rule) { r.Protocol = "udp"; r.BindOnly = true }, true},
+		{"TCP 只打洞", func(r *Rule) { r.Protocol = "tcp"; r.BindOnly = true }, true},
+		{"随机端口不允许", func(r *Rule) { r.Protocol = "udp"; r.BindOnly = true; r.Listen = "192.168.1.10:0" }, false},
+		{"UPnP 指向局域网目标", func(r *Rule) { r.Protocol = "udp"; r.BindOnly = true; r.UPnP = true; r.Target = "192.168.1.20:6881" }, true},
+		{"UPnP 目标不能是域名", func(r *Rule) { r.Protocol = "tcp"; r.BindOnly = true; r.UPnP = true; r.Target = "nas.lan:80" }, false},
+		{"UPnP 目标不能是公网", func(r *Rule) { r.Protocol = "tcp"; r.BindOnly = true; r.UPnP = true; r.Target = "8.8.8.8:80" }, false},
+		{"UPnP 网关须局域网", func(r *Rule) { r.Protocol = "tcp"; r.Target = "127.0.0.1:80"; r.UPnP = true; r.UPnPGateway = "8.8.8.8" }, false},
+	}
+	for _, c := range cases {
+		r := base
+		c.edit(&r)
+		if err := r.normalize(); (err == nil) != c.ok {
+			t.Errorf("%s: err=%v", c.name, err)
+		}
+	}
+}
