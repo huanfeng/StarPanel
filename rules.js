@@ -690,6 +690,7 @@ function showEditor(rule, trigger) {
   }
   control("enabled").checked = rule?.enabled ?? true;
   control("interval_seconds").value = rule?.interval_seconds ?? 15;
+  control("max_connections").value = rule?.max_connections || "";
   control("stun_servers").value = (rule?.stun_servers ?? []).join("\n");
   populateWebhook(rule);
   control("webhook_global").checked = Boolean(rule?.webhook_global);
@@ -742,6 +743,11 @@ function ruleFromForm() {
   rule.firewall_auto = control("firewall_auto").checked;
   rule.verify_disabled = rule.mode === "stun" && control("verify_disabled").checked;
   rule.interval_seconds = Number(control("interval_seconds").value);
+  const maxConnections = control("max_connections").value.trim();
+  rule.max_connections = maxConnections ? Number(maxConnections) : 0;
+  if (!Number.isInteger(rule.max_connections) || rule.max_connections < 0 || rule.max_connections > 4096) {
+    throw new Error("最大并发连接数需为 1 到 4096 的整数，留空使用默认值 1024。");
+  }
   rule.stun_servers = control("stun_servers").disabled ? [] : control("stun_servers").value.split(/[,\r\n]+/).map((entry) => entry.trim()).filter(Boolean);
 
   const listen = endpoint(rule.listen);

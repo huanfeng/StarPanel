@@ -17,6 +17,12 @@ import (
 	"easypanel/internal/publish"
 )
 
+// 转发并发上限：默认与 Lucky 一致的 1024，最多 4096。
+const (
+	DefaultMaxConnections = 1024
+	MaxConnectionsLimit   = 4096
+)
+
 const (
 	maxRules       = 64
 	maxConfigBytes = 4 << 20
@@ -54,6 +60,8 @@ type Rule struct {
 	WebhookRetryStrategy   string             `json:"webhook_retry_strategy,omitempty"`
 	WebhookSuccessStatuses string             `json:"webhook_success_statuses,omitempty"`
 	WebhookSuccess         string             `json:"webhook_success_contains,omitempty"`
+	// MaxConnections 限制 TCP 并发连接数或 UDP 会话数，0 表示默认值 1024。
+	MaxConnections int `json:"max_connections,omitempty"`
 	// WebhookGlobal 为 true 时使用全局 Webhook 模板，规则自身的 webhook_* 字段必须为空。
 	WebhookGlobal bool `json:"webhook_global,omitempty"`
 }
@@ -96,6 +104,12 @@ func (r *Rule) normalize() error {
 	if r.Interval < 5 || r.Interval > 300 {
 		return errors.New("检测间隔需为 5 到 300 秒")
 	}
+	if r.MaxConnections < 0 || r.MaxConnections > MaxConnectionsLimit {
+		return fmt.Errorf("最大并发连接数需为 1 到 %d，留空使用默认值 %d", MaxConnectionsLimit, DefaultMaxConnections)
+	}
+	if r.MaxConnections == DefaultMaxConnections {
+		r.MaxConnections = 0
+	}
 	for i, s := range r.STUNServers {
 		r.STUNServers[i] = strings.TrimSpace(s)
 		if !validHostPort(r.STUNServers[i]) {
@@ -127,6 +141,13 @@ func (r *Rule) normalize() error {
 		return errors.New("HTTPS 验证需要 TCP 规则、外部探针及有效的域名")
 	}
 	return r.normalizeWebhook()
+}
+
+func (r Rule) maxConnections() int {
+	if r.MaxConnections > 0 {
+		return r.MaxConnections
+	}
+	return DefaultMaxConnections
 }
 
 func (r *Rule) normalizeWebhook() error {

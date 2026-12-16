@@ -14,3 +14,19 @@ func TestWebhookTriggerDefaultsFollowProbe(t *testing.T) {
 		t.Fatalf("rule with probe should default to verified, got %q %v", withProbe.WebhookTrigger, err)
 	}
 }
+
+func TestMaxConnectionsValidation(t *testing.T) {
+	base := Rule{Name: "r", Mode: "forward", Protocol: "tcp", Listen: "127.0.0.1:1000", Target: "127.0.0.1:2000"}
+	for value, ok := range map[int]bool{0: true, 1: true, 4096: true, -1: false, 4097: false} {
+		r := base
+		r.MaxConnections = value
+		if err := r.normalize(); (err == nil) != ok {
+			t.Errorf("max_connections=%d: err=%v", value, err)
+		}
+	}
+	r := base
+	r.MaxConnections = DefaultMaxConnections
+	if err := r.normalize(); err != nil || r.MaxConnections != 0 || r.maxConnections() != DefaultMaxConnections {
+		t.Fatalf("default value should be stored as 0: %d %v", r.MaxConnections, err)
+	}
+}

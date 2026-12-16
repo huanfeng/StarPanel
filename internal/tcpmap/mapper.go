@@ -39,6 +39,8 @@ type Config struct {
 	ProbeAttempt func(server string, attempt int, err error)
 	// Traffic 可选，统计转发的流量与连接数。
 	Traffic *traffic.Counters
+	// MaxConns 为并发转发连接上限，0 表示 1024。
+	MaxConns int
 }
 
 type Report struct {
@@ -128,7 +130,7 @@ func Start(parent context.Context, cfg Config, report func(context.Context, Repo
 	servers := slices.Clone(cfg.Servers)
 	mapper.servers.Store(&servers)
 	if listener != nil {
-		mapper.workers.Go(func() { mapper.forward(ctx, target.String(), cfg.Activity, cfg.Traffic) })
+		mapper.workers.Go(func() { mapper.forward(ctx, target.String(), cfg.Activity, cfg.Traffic, cfg.MaxConns) })
 	}
 	mapper.workers.Go(func() { mapper.maintain(ctx, cfg, report) })
 	return mapper, nil
@@ -278,12 +280,16 @@ func (m *Mapper) observeAt(parent context.Context, server string) (netip.AddrPor
 	return stun.ExchangeTCP(conn)
 }
 
-func (m *Mapper) forward(ctx context.Context, target string, activity func(string), counters *traffic.Counters) {
+func (m *Mapper) forward(ctx context.Context, target string, activity func(string), counters *traffic.Counters, limit int) {
 	stop := context.AfterFunc(ctx, func() { _ = m.listener.Close() })
 	defer stop()
 	var connections sync.WaitGroup
 	defer connections.Wait()
-	slots := make(chan struct{}, 128)
+	if limit <= 0 {
+		limit = 1024
+	}
+	slots := make(chan struct{}, limit)
+	var warned time.Time
 	for {
 		client, err := m.listener.Accept()
 		if err != nil {
@@ -298,6 +304,11 @@ func (m *Mapper) forward(ctx context.Context, target string, activity func(strin
 			})
 		default:
 			_ = client.Close()
+			// 达到上限时提示一次，之后每分钟最多一次，避免刷满日志。
+			if activity != nil && time.Since(warned) >= time.Minute {
+				warned = time.Now()
+				activity(fmt.Sprintf("TCP 并发连接已达上限 %d，新连接被拒绝", limit))
+			}
 		}
 	}
 }

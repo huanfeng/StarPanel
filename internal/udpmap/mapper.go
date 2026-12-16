@@ -19,7 +19,7 @@ import (
 
 const (
 	maxPacketSize = 65535
-	maxPeers      = 128
+	defaultPeers  = 1024
 	peerIdle      = 90 * time.Second
 )
 
@@ -36,6 +36,8 @@ type Config struct {
 	ProbeAttempt func(server string, attempt int, err error)
 	// Traffic 可选，统计转发的流量与会话数。
 	Traffic *traffic.Counters
+	// MaxPeers 为同时转发的 UDP 会话上限，0 表示 1024。
+	MaxPeers int
 }
 
 type Report struct {
@@ -68,6 +70,8 @@ type Mapper struct {
 	checks  chan struct{}
 	servers atomic.Pointer[[]string]
 	traffic *traffic.Counters
+	limit   int
+	warned  time.Time // 受 mu 保护：上次提示会话已满的时间
 
 	mu       sync.Mutex
 	bindings map[[12]byte]binding
@@ -113,9 +117,12 @@ func Start(parent context.Context, cfg Config, report func(context.Context, Repo
 	}
 	ctx, cancel := context.WithCancel(parent)
 	m := &Mapper{
-		conn: conn, target: target, cancel: cancel, done: ctx.Done(), traffic: cfg.Traffic,
+		conn: conn, target: target, cancel: cancel, done: ctx.Done(), traffic: cfg.Traffic, limit: cfg.MaxPeers,
 		checks:   make(chan struct{}, 1),
 		bindings: make(map[[12]byte]binding), peers: make(map[netip.AddrPort]*peer),
+	}
+	if m.limit <= 0 {
+		m.limit = defaultPeers
 	}
 	servers := slices.Clone(cfg.Servers)
 	m.servers.Store(&servers)
@@ -349,8 +356,15 @@ func (m *Mapper) forwardPacket(ctx context.Context, from netip.AddrPort, packet 
 	session := m.peers[from]
 	newSession := session == nil
 	if session == nil {
-		if len(m.peers) >= maxPeers {
+		if len(m.peers) >= m.limit {
+			warn := time.Since(m.warned) >= time.Minute
+			if warn {
+				m.warned = time.Now()
+			}
 			m.mu.Unlock()
+			if warn && activity != nil {
+				activity(fmt.Sprintf("UDP 会话已达上限 %d，新会话被丢弃", m.limit))
+			}
 			return
 		}
 		upstream, err := net.DialUDP("udp", nil, m.target)

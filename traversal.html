@@ -185,6 +185,7 @@
             <div class="field-row">
               <div class="field" id="keepalive-field"><label for="keepalive_url">TCP 保活 URL</label><input id="keepalive_url" name="keepalive_url" type="url" placeholder="留空使用默认地址"></div>
               <div class="field"><label for="interval_seconds">检测间隔（秒）</label><input id="interval_seconds" name="interval_seconds" type="number" min="5" max="300" step="1" value="15" required></div>
+              <div class="field" id="max-connections-field"><label for="max_connections">最大并发连接</label><input id="max_connections" name="max_connections" type="number" min="1" max="4096" step="1" placeholder="1024"><p class="help">TCP 为同时转发的连接数，UDP 为会话数。留空使用默认值 1024。</p></div>
             </div>
           </section>
           <section class="form-section editor-full" id="delivery-section" aria-labelledby="delivery-title">
