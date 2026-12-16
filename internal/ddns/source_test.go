@@ -127,7 +127,8 @@ func TestInterfaceSource(t *testing.T) {
 func TestRuleSourceRequiresVerification(t *testing.T) {
 	rules := []RuleEndpoint{
 		{ID: "ok", Name: "ok", Address: "203.0.113.4:40000", Verified: true},
-		{ID: "unverified", Name: "待验证", Address: "203.0.113.5:40000"},
+		{ID: "unverified", Name: "待验证", Address: "203.0.113.5:40000", Probed: true},
+		{ID: "unprobed", Name: "无探针", Address: "203.0.113.6:40000"},
 		{ID: "private", Name: "p", Address: "10.0.0.1:1", Verified: true},
 		{ID: "empty", Name: "e", Verified: true},
 	}
@@ -137,6 +138,10 @@ func TestRuleSourceRequiresVerification(t *testing.T) {
 	}
 	if _, err := r.resolve(t.Context(), Source{Type: "rule", RuleID: "unverified"}, "ipv4"); err == nil || !strings.Contains(err.Error(), "验证") {
 		t.Fatalf("unverified rule: %v", err)
+	}
+	// 未配探针的规则与 Lucky 一样直接采用 STUN 映射。
+	if got, err := r.resolve(t.Context(), Source{Type: "rule", RuleID: "unprobed"}, "ipv4"); err != nil || got.String() != "203.0.113.6" {
+		t.Fatalf("unprobed rule: %v %v", got, err)
 	}
 	for _, id := range []string{"private", "empty", "missing"} {
 		if _, err := r.resolve(t.Context(), Source{Type: "rule", RuleID: id}, "ipv4"); err == nil {

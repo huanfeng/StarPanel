@@ -169,7 +169,11 @@ func (r *Rule) normalizeWebhook() error {
 		return nil
 	}
 	if r.WebhookTrigger == "" {
-		r.WebhookTrigger = "verified"
+		// 未指定时：配了公网探针就验证后发送，否则获得映射即发送（Lucky 的默认行为）。
+		r.WebhookTrigger = "mapped"
+		if r.VerifyURL != "" {
+			r.WebhookTrigger = "verified"
+		}
 	}
 	switch r.WebhookTrigger {
 	case "verified":

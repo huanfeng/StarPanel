@@ -509,7 +509,7 @@ function fillRuleOptions(selected) {
   const options = [new Option("请选择规则", "")];
   let known = false;
   for (const rule of stunRules) {
-    const state = rule.verified ? "已通过公网验证" : "未通过公网验证";
+    const state = !rule.probed ? "未配探针，直接采用映射" : rule.verified ? "已通过公网验证" : "未通过公网验证";
     options.push(new Option(`${rule.name} · ${rule.address || "暂无映射"} · ${state}`, rule.id));
     if (rule.id === selected) known = true;
   }
@@ -541,7 +541,8 @@ function updateRuleHint() {
   const rule = stunRules.find((entry) => entry.id === control("source_rule").value);
   const parts = [];
   if (rule) {
-    parts.push(rule.verified ? "该规则的公网映射已通过公网验证。" : "该规则的公网映射尚未通过公网验证，地址可能不可达。");
+    parts.push(!rule.probed ? "该规则未配置公网探针，获得 STUN 映射后即采用。"
+      : rule.verified ? "该规则的公网映射已通过公网验证。" : "该规则配置了公网探针，验证通过前不会更新。");
     parts.push("当前映射：" + (rule.address || "暂无") + "。");
   } else {
     parts.push(stunRules.length ? "选择提供公网映射的穿透规则。" : "还没有可用的 STUN 规则。");

@@ -25,6 +25,9 @@ type RuleEndpoint struct {
 	Name     string `json:"name"`
 	Address  string `json:"address"`
 	Verified bool   `json:"verified"`
+	// Probed 表示规则配置了公网探针。配了探针的规则只在验证通过后才被采用；
+	// 未配探针的规则与 Lucky 一样直接信任 STUN 返回的映射。
+	Probed bool `json:"probed"`
 }
 
 // SystemInterfaces 列出本机已启用网卡的 IPv4 与 IPv6 地址。
@@ -133,7 +136,7 @@ func (r sourceResolver) fromRule(id, version string) (netip.Addr, error) {
 		if rule.ID != id {
 			continue
 		}
-		if !rule.Verified {
+		if rule.Probed && !rule.Verified {
 			return netip.Addr{}, fmt.Errorf("规则 %q 尚未通过公网验证，暂不更新", rule.Name)
 		}
 		endpoint, err := netip.ParseAddrPort(rule.Address)

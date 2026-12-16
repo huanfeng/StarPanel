@@ -354,7 +354,7 @@ func TestUnverifiedRuleDoesNotUpdate(t *testing.T) {
 	var verified atomic.Bool
 	h := newHarness(t, func(o *Options) {
 		o.Rules = func() []RuleEndpoint {
-			return []RuleEndpoint{{ID: "rule1", Name: "stun", Address: "203.0.113.7:41000", Verified: verified.Load()}}
+			return []RuleEndpoint{{ID: "rule1", Name: "stun", Address: "203.0.113.7:41000", Verified: verified.Load(), Probed: true}}
 		}
 	})
 	task := h.cfTask()

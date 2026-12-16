@@ -18,7 +18,8 @@ var ddnsHTML string
 var ddnsJS string
 
 // ddnsRuleEndpoints 把规则当前的公网映射提供给 DDNS 作为 IP 来源。
-// 只有规则已启用且公网验证通过（reachable）时才标记为 Verified。
+// 规则已启用且公网验证通过（reachable）时标记为 Verified；配置了公网探针时标记为 Probed，
+// DDNS 只对配了探针的规则要求验证通过。
 func (a *webApp) ddnsRuleEndpoints() []ddns.RuleEndpoint {
 	m := a.rulesM()
 	if m == nil {
@@ -27,7 +28,8 @@ func (a *webApp) ddnsRuleEndpoints() []ddns.RuleEndpoint {
 	views := m.List()
 	result := make([]ddns.RuleEndpoint, 0, len(views))
 	for _, view := range views {
-		item := ddns.RuleEndpoint{ID: view.Rule.ID, Name: view.Rule.Name}
+		item := ddns.RuleEndpoint{ID: view.Rule.ID, Name: view.Rule.Name,
+			Probed: view.Rule.VerifyURL != "" && !view.Rule.VerifyDisabled}
 		if mapped, err := netip.ParseAddrPort(view.Status.Mapped); err == nil && view.Rule.Enabled && publish.PublicEndpoint(mapped) {
 			item.Address = mapped.String()
 			item.Verified = view.Status.Phase == "reachable"
@@ -57,10 +59,11 @@ func (a *webApp) ddnsRoutes(mux *http.ServeMux) {
 			Name     string `json:"name"`
 			Address  string `json:"address"`
 			Verified bool   `json:"verified"`
+			Probed   bool   `json:"probed"`
 		}
 		rules := []ruleItem{}
 		for _, r := range a.ddnsRuleEndpoints() {
-			rules = append(rules, ruleItem{r.ID, r.Name, r.Address, r.Verified})
+			rules = append(rules, ruleItem{r.ID, r.Name, r.Address, r.Verified, r.Probed})
 		}
 		writeRuleJSON(w, http.StatusOK, struct {
 			CSRF       string              `json:"csrf"`

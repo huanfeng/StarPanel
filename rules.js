@@ -626,7 +626,7 @@ function webhookFieldState(tcp) {
 
 function populateWebhook(rule) {
   control("webhook_method").value = rule?.webhook_url ? rule.webhook_method || "" : "POST";
-  control("webhook_trigger").value = rule?.webhook_trigger || "verified";
+  control("webhook_trigger").value = rule?.webhook_trigger || (rule?.verify_url ? "verified" : "mapped");
   control("webhook_body").value = rule?.webhook_body || "";
   control("webhook_retries").value = rule?.webhook_retries || 0;
   control("webhook_retry_interval_seconds").value = rule?.webhook_retry_interval_seconds || 5;
