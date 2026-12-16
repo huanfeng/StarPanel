@@ -18,6 +18,7 @@ import (
 	"easypanel/internal/stun"
 	"easypanel/internal/tcpmap"
 	"easypanel/internal/udpmap"
+	"easypanel/internal/upnp"
 )
 
 type mapper interface {
@@ -33,6 +34,7 @@ type running struct {
 	cancel  context.CancelFunc
 	release func()
 	lease   *natpmp.Lease
+	upnp    *upnp.Lease
 	allow   *firewall.Rule
 	jobs    sync.WaitGroup
 }
@@ -43,6 +45,9 @@ func (r *running) stop() error {
 	r.jobs.Wait()
 	if r.lease != nil {
 		r.lease.Close()
+	}
+	if r.upnp != nil {
+		r.upnp.Close()
 	}
 	defer r.release()
 	if r.allow != nil {
@@ -121,7 +126,7 @@ func (m *Manager) run(ctx context.Context, e *entry) {
 
 func clearRuntime(s *Status, network string) {
 	s.Local, s.Mapped, s.Observer, s.Keepalive = "", "", "", ""
-	s.Gateway, s.Verification, s.HTTPSURL, s.Webhook, s.Error = "", "", "", "", ""
+	s.Gateway, s.UPnP, s.Verification, s.HTTPSURL, s.Webhook, s.Error = "", "", "", "", "", ""
 	s.Network = network
 	s.CheckedAt = time.Time{}
 }
@@ -409,6 +414,36 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 			})
 			if statusChanged {
 				m.record(ctx, e, level, "gateway", gateway)
+			}
+			if changed {
+				r.Check()
+			}
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if rule.UPnP {
+		var gateway netip.Addr
+		if rule.UPnPGateway != "" {
+			gateway = netip.MustParseAddr(rule.UPnPGateway)
+		}
+		var online bool
+		r.upnp, err = upnp.Start(ctx, upnp.Options{Source: local.Addr(), Gateway: gateway, Protocol: rule.Protocol,
+			Port: local.Port(), Description: "EasyPanel " + rule.Name}, func(err error) {
+			text, level := fmt.Sprintf("UPnP 已映射外部端口 %d", local.Port()), "success"
+			if err != nil {
+				text, level = "UPnP 失败："+err.Error(), "error"
+			}
+			var statusChanged, changed bool
+			m.update(ctx, e, func(s *Status) {
+				statusChanged = s.UPnP != text
+				s.UPnP = text
+				changed = online != (err == nil)
+				online = err == nil
+			})
+			if statusChanged {
+				m.record(ctx, e, level, "gateway", text)
 			}
 			if changed {
 				r.Check()

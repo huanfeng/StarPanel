@@ -60,6 +60,9 @@ type Rule struct {
 	WebhookRetryStrategy   string             `json:"webhook_retry_strategy,omitempty"`
 	WebhookSuccessStatuses string             `json:"webhook_success_statuses,omitempty"`
 	WebhookSuccess         string             `json:"webhook_success_contains,omitempty"`
+	// UPnP 为 true 时请路由器把同号外部端口映射到监听端口；UPnPGateway 可选，指定网关 IPv4。
+	UPnP        bool   `json:"upnp,omitempty"`
+	UPnPGateway string `json:"upnp_gateway,omitempty"`
 	// MaxConnections 限制 TCP 并发连接数或 UDP 会话数，0 表示默认值 1024。
 	MaxConnections int `json:"max_connections,omitempty"`
 	// WebhookGlobal 为 true 时使用全局 Webhook 模板，规则自身的 webhook_* 字段必须为空。
@@ -73,6 +76,7 @@ func (r *Rule) normalize() error {
 	r.Target = strings.TrimSpace(r.Target)
 	r.KeepaliveURL = strings.TrimSpace(r.KeepaliveURL)
 	r.NATPMPGateway = strings.TrimSpace(r.NATPMPGateway)
+	r.UPnPGateway = strings.TrimSpace(r.UPnPGateway)
 	r.VerifyURL = strings.TrimSpace(r.VerifyURL)
 	r.PublicHost = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r.PublicHost), "."))
 	if r.Mode == "" {
@@ -121,6 +125,18 @@ func (r *Rule) normalize() error {
 		if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") ||
 			endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" {
 			return errors.New("保活地址必须是有效的 HTTP 或 HTTPS URL")
+		}
+	}
+	if r.UPnPGateway != "" && !r.UPnP {
+		r.UPnPGateway = ""
+	}
+	if r.UPnP && r.Mode != "stun" {
+		return errors.New("UPnP 仅适用于 STUN 规则")
+	}
+	if r.UPnPGateway != "" {
+		gateway, err := netip.ParseAddr(r.UPnPGateway)
+		if err != nil || !gateway.Is4() || (!gateway.IsPrivate() && !gateway.IsLinkLocalUnicast()) {
+			return errors.New("UPnP 网关必须是局域网 IPv4，留空自动发现")
 		}
 	}
 	if r.NATPMPGateway != "" {

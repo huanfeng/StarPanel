@@ -49,7 +49,7 @@ const logKinds = {
 };
 const textFields = [
   "name", "mode", "protocol", "listen", "interface", "target", "keepalive_url",
-  "natpmp_gateway", "tls_cert", "tls_key", "verify_url", "public_host", "webhook_url",
+  "natpmp_gateway", "upnp_gateway", "tls_cert", "tls_key", "verify_url", "public_host", "webhook_url",
 ];
 
 let entries = new Map();
@@ -461,6 +461,7 @@ function updateDetails() {
   const runtime = [
     ...(isForward ? [] : [["验证", status.verification || "—"]]), ["网卡", status.network || rule.interface], ["探测服务器", status.observer],
     ["保活", status.keepalive], ["NAT-PMP 网关", status.gateway || rule.natpmp_gateway],
+    ["UPnP", status.upnp || (rule.upnp ? "等待映射" : "")],
     ["Webhook", status.webhook || ((rule.webhook_url || rule.webhook_global) && ((rule.webhook_global ? globalWebhook.webhook_trigger : rule.webhook_trigger) === "mapped" ? "等待 STUN 公网映射" : "等待公网验证"))],
     ["流量", trafficText(entry)],
     ["错误", status.error],
@@ -549,6 +550,9 @@ function fieldState() {
   control("target").required = !bindOnly;
   control("target").disabled = bindOnly;
   byID("natpmp-field").hidden = !stun;
+  byID("upnp-field").hidden = !stun;
+  control("upnp").disabled = !stun;
+  control("upnp_gateway").disabled = !stun || !control("upnp").checked;
   control("natpmp_gateway").disabled = !stun;
   byID("stun-field").hidden = !stun;
   control("stun_servers").disabled = !stun;
@@ -685,7 +689,7 @@ function showEditor(rule, trigger) {
   for (const name of textFields) {
     control(name).value = rule?.[name] || (name === "protocol" ? "tcp" : name === "mode" ? pageMode : "");
   }
-  for (const name of ["bind_only", "firewall_auto", "verify_disabled"]) {
+  for (const name of ["bind_only", "firewall_auto", "verify_disabled", "upnp"]) {
     control(name).checked = Boolean(rule?.[name]);
   }
   control("enabled").checked = rule?.enabled ?? true;
@@ -741,6 +745,7 @@ function ruleFromForm() {
   rule.enabled = control("enabled").checked;
   rule.bind_only = rule.mode === "stun" && rule.protocol === "tcp" && control("bind_only").checked;
   rule.firewall_auto = control("firewall_auto").checked;
+  rule.upnp = rule.mode === "stun" && control("upnp").checked;
   rule.verify_disabled = rule.mode === "stun" && control("verify_disabled").checked;
   rule.interval_seconds = Number(control("interval_seconds").value);
   const maxConnections = control("max_connections").value.trim();
@@ -757,6 +762,7 @@ function ruleFromForm() {
   if (listen.port === 0 && rule.bind_only) throw new Error("仅建立 TCP 映射需要使用固定端口。");
   if (!rule.bind_only && !endpoint(rule.target)?.port) throw new Error("请输入有效的转发目标 host:port。");
   if (rule.natpmp_gateway && !ipv4(rule.natpmp_gateway)) throw new Error("NAT-PMP 网关须为 IPv4 地址。");
+  if (rule.upnp_gateway && !ipv4(rule.upnp_gateway)) throw new Error("UPnP 网关须为 IPv4 地址，留空自动发现。");
   if (rule.stun_servers.some((server) => !endpoint(server)?.port)) throw new Error("请为每台 STUN 服务器填写有效的 host:port。");
   if (Boolean(rule.tls_cert) !== Boolean(rule.tls_key)) throw new Error("请同时填写 TLS 证书和私钥路径。");
   if (rule.verify_url && !externalHTTPS(rule.verify_url)) throw new Error("公网验证服务须使用 HTTPS。");

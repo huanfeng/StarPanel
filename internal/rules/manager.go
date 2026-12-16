@@ -47,6 +47,7 @@ type Status struct {
 	Keepalive    string    `json:"keepalive,omitempty"`
 	Observer     string    `json:"observer,omitempty"`
 	Gateway      string    `json:"gateway,omitempty"`
+	UPnP         string    `json:"upnp,omitempty"`
 	Verification string    `json:"verification,omitempty"`
 	HTTPSURL     string    `json:"https_url,omitempty"`
 	Webhook      string    `json:"webhook,omitempty"`
