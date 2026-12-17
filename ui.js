@@ -921,8 +921,90 @@
     markFeatureOff,
   });
 
+  // ---------------------------------------------------------------- 页内标签页
+  // 结构：<div data-tabs><button data-tab="a">…</div> 与同级的 <div data-tab-panel="a">。
+  // 第一个标签为默认页；其余标签写入 location.hash，刷新或分享链接时保持所在标签。
+  // 父元素记录 data-tab，供 CSS 按标签切换页头按钮；切换时派发 easy:tab 事件。
+  function initTabs() {
+    for (const bar of document.querySelectorAll("[data-tabs]")) {
+      const buttons = [...bar.querySelectorAll("[data-tab]")];
+      if (!buttons.length) continue;
+      const scope = bar.parentElement;
+      const panels = new Map([...scope.querySelectorAll(":scope > [data-tab-panel]")].map((panel) => [panel.dataset.tabPanel, panel]));
+      const first = buttons[0].dataset.tab;
+      const select = (name, updateHash) => {
+        if (!panels.has(name)) name = first;
+        for (const button of buttons) {
+          const on = button.dataset.tab === name;
+          button.setAttribute("aria-selected", String(on));
+          button.tabIndex = on ? 0 : -1;
+          button.classList.toggle("is-current", on);
+          const panel = panels.get(button.dataset.tab);
+          if (panel) {
+            if (!panel.id) panel.id = "tab-panel-" + button.dataset.tab;
+            button.setAttribute("aria-controls", panel.id);
+            panel.setAttribute("role", "tabpanel");
+          }
+        }
+        for (const [key, panel] of panels) panel.hidden = key !== name;
+        scope.dataset.tab = name;
+        if (updateHash) history.replaceState(history.state, "", name === first ? location.pathname + location.search : "#" + name);
+        document.dispatchEvent(new CustomEvent("easy:tab", { detail: { name } }));
+      };
+      bar.addEventListener("click", (event) => {
+        const button = event.target instanceof Element ? event.target.closest("[data-tab]") : null;
+        if (button && bar.contains(button)) select(button.dataset.tab, true);
+      });
+      bar.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        const index = buttons.indexOf(document.activeElement);
+        if (index < 0) return;
+        const next = buttons[(index + (event.key === "ArrowRight" ? 1 : buttons.length - 1)) % buttons.length];
+        select(next.dataset.tab, true);
+        next.focus();
+        event.preventDefault();
+      });
+      window.addEventListener("hashchange", () => select(location.hash.slice(1), false));
+      select(location.hash.slice(1), false);
+    }
+  }
+
+  // ---------------------------------------------------------------- 侧边栏分组折叠
+  // 折叠状态按分组名记在 localStorage；当前页所在的分组始终展开。
+  const NAV_KEY = "easypanel.nav-collapsed";
+  function initNavGroups() {
+    let collapsed;
+    try {
+      collapsed = new Set(JSON.parse(localStorage.getItem(NAV_KEY) || "[]"));
+    } catch {
+      collapsed = new Set();
+    }
+    for (const group of document.querySelectorAll(".nav-group")) {
+      const head = group.querySelector(".nav-group-head");
+      const name = group.dataset.navGroup || "";
+      const apply = (fold) => {
+        group.classList.toggle("is-collapsed", fold);
+        head?.setAttribute("aria-expanded", String(!fold));
+      };
+      apply(collapsed.has(name) && !group.classList.contains("has-current"));
+      head?.addEventListener("click", () => {
+        const fold = !group.classList.contains("is-collapsed");
+        apply(fold);
+        if (fold) collapsed.add(name);
+        else collapsed.delete(name);
+        try {
+          localStorage.setItem(NAV_KEY, JSON.stringify([...collapsed]));
+        } catch {
+          // 忽略写入失败
+        }
+      });
+    }
+  }
+
   // ---------------------------------------------------------------- 启动
   domReady.then(() => {
+    initNavGroups();
+    initTabs();
     enhanceWithin(document.documentElement);
     new MutationObserver((records) => {
       for (const record of records) {

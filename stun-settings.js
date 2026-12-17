@@ -1,9 +1,12 @@
+// STUN 服务器设置：嵌在 STUN 穿透页的「设置」标签里，与 rules.js 同页，用 IIFE 隔离顶层名称。
+(() => {
 const byID = (id) => document.getElementById(id);
 const protocols = ["tcp", "udp"];
 const form = byID("stun-settings");
 const save = byID("stun-save");
 const retry = byID("stun-retry");
-const connection = byID("stun-connection");
+// 嵌在 STUN 穿透页时与规则共用页头的连接状态，这里用一个不挂载的占位元素。
+const connection = byID("stun-connection") ?? document.createElement("p");
 const notice = byID("stun-notice");
 const problem = byID("stun-error");
 const timeFormat = new Intl.DateTimeFormat("zh-CN", {dateStyle: "medium", timeStyle: "short"});
@@ -366,3 +369,4 @@ for (const protocol of protocols) {
 
 retry.addEventListener("click", load);
 load();
+})();

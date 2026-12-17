@@ -13,7 +13,7 @@ $env:EASYPANEL_ADMIN_PASSWORD = Read-Host -MaskInput 'EasyPanel 管理密码'
 .\EasyPanel.exe web
 ```
 
-长期部署时，可设置 `EASYPANEL_ADMIN_PASSWORD_FILE` 指向受系统权限保护的密码文件。启动环境提供的是**初始**账号和密码（密码至少 6 个字符）。登录后可在侧边栏「账号设置」中直接修改账号和密码，立即生效、无需重启；修改结果以加盐哈希保存在规则文件旁的 `rules.json.admin.json`，此后优先于环境变量。忘记密码时删除该文件并重启，即恢复为初始账号和密码（Docker 部署：`docker run --rm -v easypanel_easypanel_data:/data busybox rm /data/rules.json.admin.json` 后 `docker compose restart`）。协调服务和验证探针沿用 `NAT_TRAVERSE_KEY` 等已有配置。
+长期部署时，可设置 `EASYPANEL_ADMIN_PASSWORD_FILE` 指向受系统权限保护的密码文件。启动环境提供的是**初始**账号和密码（密码至少 6 个字符）。登录后可在左侧「设置 › 账号」中直接修改账号和密码，立即生效、无需重启；修改结果以加盐哈希保存在规则文件旁的 `rules.json.admin.json`，此后优先于环境变量。忘记密码时删除该文件并重启，即恢复为初始账号和密码（Docker 部署：`docker run --rm -v easypanel_easypanel_data:/data busybox rm /data/rules.json.admin.json` 后 `docker compose restart`）。协调服务和验证探针沿用 `NAT_TRAVERSE_KEY` 等已有配置。
 
 ## Linux Docker 部署
 
@@ -58,7 +58,7 @@ services:
 
 ## 功能开关
 
-穿透规则、DDNS、Web 反代和 ACME 自动证书各有独立开关，在各自页面顶部切换，立即生效且无需重启。**关闭的功能不会创建任何后台任务**：没有协程、监听端口或定时器，已有配置仍保留，重新打开后恢复。穿透规则默认开启以保持原有行为，其余默认关闭。开关状态保存在 `rules.json.features.json`。
+穿透规则、DDNS、Web 反代和 ACME 自动证书各有独立开关，可在各自页面顶部或左侧「设置 › 功能开关」中统一切换，立即生效且无需重启。**关闭的功能不会创建任何后台任务**：没有协程、监听端口或定时器，已有配置仍保留，重新打开后恢复。穿透规则默认开启以保持原有行为，其余默认关闭。开关状态保存在 `rules.json.features.json`。
 
 ## DDNS
 
@@ -91,7 +91,7 @@ services:
 
 ## ACME 自动证书
 
-打开「ACME 自动证书」功能后，在反代页的 ACME 区块配置。先用「测试环境（staging）」验证流程，再切换到正式环境，避免触发 Let's Encrypt 的速率限制。
+打开「ACME 自动证书」功能后，在左侧「Web 服务 › 证书」页配置。先用「测试环境（staging）」验证流程，再切换到正式环境，避免触发 Let's Encrypt 的速率限制。
 
 | 验证方式 | 要求 |
 | --- | --- |
@@ -152,7 +152,7 @@ secrets:
 
 ### 管理 STUN 服务器
 
-在 [STUN 服务器](http://127.0.0.1:8789/stun) 分别管理 TCP 和 UDP 列表。手动配置按文本保存，每行一个 `host:port`，可留空行。使用「自选服务器及优先级」时可从手动、远程和内置列表挑选服务器并上下调整优先级。规则会优先使用排在前面且探测成功的服务器。清空自选列表可暂停该协议的全局 STUN 探测。规则单独填写的服务器列表优先于全局设置。
+在「STUN 穿透 › 设置」标签（`/traversal#settings`）分别管理 TCP 和 UDP 列表。手动配置按文本保存，每行一个 `host:port`，可留空行。使用「自选服务器及优先级」时可从手动、远程和内置列表挑选服务器并上下调整优先级。规则会优先使用排在前面且探测成功的服务器。清空自选列表可暂停该协议的全局 STUN 探测。规则单独填写的服务器列表优先于全局设置。
 
 自动模式按全局手动列表、最近一次成功获取的远程列表前 8 项、程序内置列表回退。远程来源使用 HTTPS 文本，支持直接粘贴 GitHub 文件页链接。默认 TCP 来源使用 [Lucky 采用的 TCP 列表](https://github.com/pradt2/always-online-stun/blob/master/valid_hosts_tcp.txt)。点击「立即获取」更新对应列表，失败时保留上次可用缓存。继承全局列表的规则会保留现有监听端口并重新探测。设置保存在规则文件旁的 `rules.json.stun.json`。
 

@@ -63,7 +63,7 @@ var page = template.Must(template.New("home").Funcs(template.FuncMap{
 	"observedIPs": distinctObservedIPs,
 	"region":      endpointRegion,
 	"upper":       strings.ToUpper,
-}).Parse(pageHTML))
+}).Parse(withSidebar(pageHTML, diagnosticsPath)))
 
 type stunSummary struct {
 	Responded int
@@ -431,6 +431,7 @@ func runWeb(ctx context.Context, args []string) error {
 func (a *webApp) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+diagnosticsPath, a.diagnostics)
+	pageRoutes(mux)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(overviewHTML))

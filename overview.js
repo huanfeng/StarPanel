@@ -382,7 +382,7 @@ function renderAttention(entries) {
   });
 }
 
-const featureLinks = { rules: "/traversal", ddns: "/ddns", proxy: "/proxy", acme: "/proxy" };
+const featureLinks = { rules: "/traversal", ddns: "/ddns", proxy: "/proxy", acme: "/certs" };
 
 function renderFeatures(features) {
   const row = byID("feature-row");
@@ -415,7 +415,7 @@ function render(data) {
   renderCard("forward", rules.enabled, "/forward", () => buildForward(withDefaults(rules.forward, { total: 0, enabled: 0, listening: 0, error: 0 })));
   renderCard("ddns", data.ddns?.enabled, "/ddns", () => buildDDNS(withDefaults(data.ddns, { total: 0, enabled_tasks: 0, ok: 0, error: 0 })));
   renderCard("proxy", data.proxy?.enabled, "/proxy", () => buildProxy(withDefaults(data.proxy, { sites: 0, enabled_sites: 0, requests: 0, errors: 0 })));
-  renderCard("acme", data.acme?.enabled, "/proxy", () => buildACME(withDefaults(data.acme, { total: 0, valid: 0, error: 0, expiring_soon: 0 }), now));
+  renderCard("acme", data.acme?.enabled, "/certs", () => buildACME(withDefaults(data.acme, { total: 0, valid: 0, error: 0, expiring_soon: 0 }), now));
   renderAttention(attentionEntries(data, now));
 }
 

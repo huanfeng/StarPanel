@@ -10,16 +10,13 @@ import (
 	"easypanel/internal/stunconfig"
 )
 
-//go:embed stun.html
-var stunHTML string
-
 //go:embed stun-settings.js
 var stunSettingsJS string
 
 func (a *webApp) stunRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /stun", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, stunHTML)
+	// 旧地址：STUN 服务器设置已并入 STUN 穿透页的「设置」标签。
+	mux.HandleFunc("GET /stun", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/traversal#settings", http.StatusMovedPermanently)
 	})
 	mux.HandleFunc("GET /stun-settings.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")

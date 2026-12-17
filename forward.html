@@ -12,21 +12,7 @@
 </head>
 <body data-feature="rules" data-mode="forward">
   <div class="console-shell">
-    <aside class="sidebar">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-copy"><strong>EasyPanel</strong><small>家庭网络面板</small></span></a>
-      <p class="sidebar-label">管理</p>
-      <nav class="side-nav" aria-label="主导航">
-        <a class="nav-link" href="/"><span class="nav-icon overview" aria-hidden="true"></span>概览</a>
-        <a class="nav-link" href="/traversal"><span class="nav-icon rules" aria-hidden="true"></span>STUN 穿透</a>
-        <a class="nav-link is-current" href="/forward" aria-current="page"><span class="nav-icon forward" aria-hidden="true"></span>端口转发</a>
-        <a class="nav-link" href="/stun"><span class="nav-icon servers" aria-hidden="true"></span>STUN 服务器</a>
-        <a class="nav-link" href="/ddns"><span class="nav-icon ddns" aria-hidden="true"></span>DDNS</a>
-        <a class="nav-link" href="/proxy"><span class="nav-icon proxy" aria-hidden="true"></span>Web 反代</a>
-        <a class="nav-link" href="/diagnostics"><span class="nav-icon diagnostic" aria-hidden="true"></span>网络诊断</a>
-      </nav>
-      <a class="sidebar-foot sidebar-account" href="/account">账号设置</a>
-      <a class="sidebar-foot" href="/logout">退出登录</a>
-    </aside>
+    <!--#sidebar-->
     <div class="console-main">
       <header class="topbar">
         <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>端口转发</strong></div>
@@ -183,7 +169,7 @@
           </section>
           <section class="form-section" aria-labelledby="probe-title">
             <h3 id="probe-title">检测与保活</h3>
-            <div class="field" id="stun-field"><label for="stun_servers">STUN 服务器</label><textarea id="stun_servers" name="stun_servers" rows="2" placeholder="每行一个主机:端口" spellcheck="false"></textarea><p class="help">留空时跟随 <a href="/stun" target="_blank" rel="noopener">全局 STUN 列表</a>。</p></div>
+            <div class="field" id="stun-field"><label for="stun_servers">STUN 服务器</label><textarea id="stun_servers" name="stun_servers" rows="2" placeholder="每行一个主机:端口" spellcheck="false"></textarea><p class="help">留空时跟随 <a href="/traversal#settings" target="_blank" rel="noopener">全局 STUN 列表</a>。</p></div>
             <div class="field-row">
               <div class="field" id="keepalive-field"><label for="keepalive_url">TCP 保活 URL</label><input id="keepalive_url" name="keepalive_url" type="url" placeholder="留空使用默认地址"></div>
               <div class="field"><label for="interval_seconds">检测间隔（秒）</label><input id="interval_seconds" name="interval_seconds" type="number" min="5" max="300" step="1" value="15" required></div>

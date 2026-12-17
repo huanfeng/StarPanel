@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>设置 · EasyPanel</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="stylesheet" href="/console.css">
+  <script src="/ui.js"></script>
+  <script src="/settings.js" defer></script>
+</head>
+<body>
+  <div class="console-shell">
+    <!--#sidebar-->
+    <div class="console-main">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>设置</strong></div>
+      </header>
+      <main class="content settings-console">
+        <header class="page-head">
+          <div><h1>设置</h1><p>开启或关闭各项功能，管理登录账号。</p></div>
+        </header>
+        <div class="page-tabs" role="tablist" aria-label="设置" data-tabs>
+          <button type="button" role="tab" data-tab="features">功能开关</button>
+          <button type="button" role="tab" data-tab="account">账号</button>
+        </div>
+
+        <div class="tab-panel" data-tab-panel="features">
+          <p class="tab-intro">关闭的功能不占用任何资源，已有配置会保留，重新打开即可继续使用。</p>
+          <p id="features-error" class="notice error-text" role="alert"></p>
+          <ul class="settings-features" id="feature-list" aria-label="功能列表"></ul>
+        </div>
+
+        <div class="tab-panel" data-tab-panel="account" hidden>
+          <section class="panel settings-panel" aria-labelledby="account-title">
+            <h2 id="account-title">登录账号</h2>
+            <p class="help" id="account-note">保存后立即生效：当前浏览器保持登录，其他设备需要重新登录。</p>
+            <form id="account-form" class="settings-form" novalidate>
+              <div class="field">
+                <label for="account_username">账号</label>
+                <input id="account_username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="64">
+              </div>
+              <div class="field">
+                <label for="account_new_password">新密码</label>
+                <input id="account_new_password" name="new_password" type="password" autocomplete="new-password" maxlength="1024" aria-describedby="account-password-help">
+                <p class="help" id="account-password-help">留空则不修改密码；至少 6 个字符。</p>
+              </div>
+              <div class="field">
+                <label for="account_confirm_password">确认新密码</label>
+                <input id="account_confirm_password" name="confirm_password" type="password" autocomplete="new-password" maxlength="1024">
+              </div>
+              <div class="field">
+                <label for="account_current_password">当前密码</label>
+                <input id="account_current_password" name="current_password" type="password" autocomplete="current-password" required maxlength="1024" aria-describedby="account-current-help">
+                <p class="help" id="account-current-help">修改前需验证当前密码。忘记密码时，删除数据目录里的 rules.json.admin.json 并重启，即恢复为初始账号和密码。</p>
+              </div>
+              <div class="settings-actions">
+                <button id="account-save" class="primary" type="submit" disabled>保存</button>
+                <span id="account-status" class="settings-status" role="status"></span>
+              </div>
+            </form>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -39,15 +40,20 @@ func (h *loginHarness) changeAccount(cookie *http.Cookie, fields url.Values) (in
 	h.auth.mu.Lock()
 	h.auth.rateEnds = time.Time{}
 	h.auth.mu.Unlock()
-	fields.Set("csrf", h.sessionCSRF(cookie))
-	response := h.do(http.MethodPost, "/account", fields, cookie)
+	body, _ := json.Marshal(map[string]string{"username": fields.Get("username"), "new_password": fields.Get("new_password"), "current_password": fields.Get("current_password")})
+	r := httptest.NewRequest(http.MethodPut, "http://127.0.0.1/api/account", strings.NewReader(string(body)))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-CSRF-Token", h.sessionCSRF(cookie))
+	r.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	h.handler.ServeHTTP(w, r)
 	var next *http.Cookie
-	for _, c := range response.Result().Cookies() {
+	for _, c := range w.Result().Cookies() {
 		if c.Name == h.auth.cookieName("session") {
 			next = c
 		}
 	}
-	return response.Code, next, response.Body.String()
+	return w.Code, next, w.Body.String()
 }
 
 func TestAccountChangeTakesEffectImmediatelyAndSurvivesRestart(t *testing.T) {
@@ -62,23 +68,19 @@ func TestAccountChangeTakesEffectImmediatelyAndSurvivesRestart(t *testing.T) {
 
 	// 当前密码错误：拒绝，且不写文件。
 	code, _, body := h.changeAccount(mine, url.Values{"username": {"admin"}, "new_password": {"abc123"}, "confirm_password": {"abc123"}, "current_password": {"wrong password"}})
-	if code != http.StatusUnauthorized || !strings.Contains(body, "当前密码不正确") {
+	if code != http.StatusBadRequest || !strings.Contains(body, "当前密码不正确") {
 		t.Fatalf("wrong current password: %d %s", code, body)
 	}
 	if _, err := os.Stat(credPath); !os.IsNotExist(err) {
 		t.Fatal("credentials must not be written when the current password is wrong")
-	}
-	// 两次新密码不一致。
-	if code, _, _ := h.changeAccount(mine, url.Values{"username": {"admin"}, "new_password": {"abc123"}, "confirm_password": {"abc124"}, "current_password": {testPassword}}); code != http.StatusBadRequest {
-		t.Fatalf("mismatched confirmation: %d", code)
 	}
 	// 太短的新密码。
 	if code, _, _ := h.changeAccount(mine, url.Values{"username": {"admin"}, "new_password": {"abc"}, "confirm_password": {"abc"}, "current_password": {testPassword}}); code != http.StatusBadRequest {
 		t.Fatalf("short password: %d", code)
 	}
 
-	code, renewed, _ := h.changeAccount(mine, url.Values{"username": {"admin"}, "new_password": {"abc123"}, "confirm_password": {"abc123"}, "current_password": {testPassword}})
-	if code != http.StatusSeeOther || renewed == nil {
+	code, renewed, _ := h.changeAccount(mine, url.Values{"username": {"admin"}, "new_password": {"abc123"}, "current_password": {testPassword}})
+	if code != http.StatusOK || renewed == nil {
 		t.Fatalf("change: %d %v", code, renewed)
 	}
 	if !h.authenticated(renewed) {
@@ -119,7 +121,7 @@ func TestAccountChangeTakesEffectImmediatelyAndSurvivesRestart(t *testing.T) {
 
 	// 只改账号、密码留空：密码保持不变。
 	code, renewed, _ = restarted.changeAccount(renewed, url.Values{"username": {"home"}, "current_password": {"abc123"}})
-	if code != http.StatusSeeOther {
+	if code != http.StatusOK {
 		t.Fatalf("username-only change: %d", code)
 	}
 	if code, _ := restarted.loginAs("home", "abc123"); code != http.StatusSeeOther {
@@ -140,20 +142,29 @@ func TestAccountChangeTakesEffectImmediatelyAndSurvivesRestart(t *testing.T) {
 	}
 }
 
-func TestAccountPageRequiresLoginAndCSRF(t *testing.T) {
+func TestAccountAPIRequiresLoginAndCSRF(t *testing.T) {
 	now := time.Now()
 	h := newLoginHarness(t, "", &now)
 	h.auth.credPath = filepath.Join(t.TempDir(), "admin.json")
-	if code := h.do(http.MethodGet, "/account", nil, nil).Code; code != http.StatusSeeOther {
-		t.Fatalf("anonymous GET must redirect to login, got %d", code)
+	if code := h.do(http.MethodGet, "/api/account", nil, nil).Code; code != http.StatusUnauthorized {
+		t.Fatalf("anonymous GET must be rejected, got %d", code)
 	}
 	cookie := h.login("")
-	page := h.do(http.MethodGet, "/account", nil, cookie)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `value="operator"`) {
-		t.Fatalf("account page: %d", page.Code)
+	info := h.do(http.MethodGet, "/api/account", nil, cookie)
+	if info.Code != http.StatusOK || !strings.Contains(info.Body.String(), `"username":"operator"`) || !strings.Contains(info.Body.String(), `"editable":true`) {
+		t.Fatalf("account info: %d %s", info.Code, info.Body.String())
 	}
-	response := h.do(http.MethodPost, "/account", url.Values{"csrf": {"forged"}, "username": {"x"}, "current_password": {testPassword}}, cookie)
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("forged csrf must be rejected, got %d", response.Code)
+	r := httptest.NewRequest(http.MethodPut, "http://127.0.0.1/api/account", strings.NewReader(`{"username":"x","current_password":"test password only"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-CSRF-Token", "forged")
+	r.AddCookie(cookie)
+	w := httptest.NewRecorder()
+	h.handler.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("forged csrf must be rejected, got %d", w.Code)
+	}
+	// 旧地址跳到设置页的账号标签。
+	if got := h.do(http.MethodGet, "/account", nil, cookie); got.Code != http.StatusSeeOther || got.Header().Get("Location") != "/settings#account" {
+		t.Fatalf("legacy /account: %d %s", got.Code, got.Header().Get("Location"))
 	}
 }

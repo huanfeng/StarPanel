@@ -136,30 +136,29 @@ func (a *adminAuth) changeCredentials(current, newUsername, newPassword string) 
 	return nil
 }
 
-// account 处理“账号设置”页面：GET 显示表单，POST 保存。
+// accountRequest 是 PUT /api/account 的请求体。NewPassword 为空表示只改账号。
+type accountRequest struct {
+	Username        string `json:"username"`
+	NewPassword     string `json:"new_password"`
+	CurrentPassword string `json:"current_password"`
+}
+
+// account 处理设置页「账号」标签的 JSON 接口：GET 读取当前账号，PUT 修改账号和密码。
+// 写操作校验会话级 CSRF（X-CSRF-Token，取自 /api/session）。
+// 当前密码错误返回 400 而不是 401，避免前端误判为登录失效。
 func (a *adminAuth) account(w http.ResponseWriter, r *http.Request, session adminSession) {
-	view := accessView{Account: true, CSRF: session.csrf, Username: a.currentUsername(), Editable: a.credPath != ""}
+	w.Header().Set("Cache-Control", "no-store")
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		if r.URL.Query().Get("saved") == "1" {
-			view.Notice = "已保存，新的账号和密码立即生效。其他设备需要重新登录。"
-		}
-		renderAccessView(w, http.StatusOK, view)
-	case http.MethodPost:
-		if !parseAdminForm(w, r) {
+		writeRuleJSON(w, http.StatusOK, map[string]any{"username": a.currentUsername(), "editable": a.credPath != "", "csrf": session.csrf})
+	case http.MethodPut:
+		if subtle.ConstantTimeCompare([]byte(session.csrf), []byte(r.Header.Get("X-CSRF-Token"))) != 1 {
+			writeRuleJSON(w, http.StatusForbidden, map[string]string{"error": "页面已失效，请刷新后重试。"})
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(session.csrf), []byte(r.PostForm.Get("csrf"))) != 1 {
-			view.Message = "页面已失效，请刷新后重试。"
-			renderAccessView(w, http.StatusForbidden, view)
-			return
-		}
-		newUsername := r.PostForm.Get("username")
-		newPassword := r.PostForm.Get("new_password")
-		view.Username = newUsername
-		if newPassword != r.PostForm.Get("confirm_password") {
-			view.Message = "两次输入的新密码不一致。"
-			renderAccessView(w, http.StatusBadRequest, view)
+		var body accountRequest
+		if !decodeWebJSON(w, r, &body) {
+			writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式不正确。"})
 			return
 		}
 		select {
@@ -167,24 +166,17 @@ func (a *adminAuth) account(w http.ResponseWriter, r *http.Request, session admi
 			defer func() { <-a.workers }()
 		default:
 			w.Header().Set("Retry-After", "2")
-			view.Message = "请求过多，请稍后再试。"
-			renderAccessView(w, http.StatusTooManyRequests, view)
+			writeRuleJSON(w, http.StatusTooManyRequests, map[string]string{"error": "请求过多，请稍后再试。"})
 			return
 		}
-		// 与登录共用频率限制，防止借此页面猜测当前密码。
+		// 与登录共用频率限制，防止借此接口猜测当前密码。
 		if delay := a.limitLogin(r.RemoteAddr); delay > 0 {
 			w.Header().Set("Retry-After", strconv.Itoa(delay))
-			view.Message = "尝试次数过多，请稍后再试。"
-			renderAccessView(w, http.StatusTooManyRequests, view)
+			writeRuleJSON(w, http.StatusTooManyRequests, map[string]string{"error": "尝试次数过多，请稍后再试。"})
 			return
 		}
-		if err := a.changeCredentials(r.PostForm.Get("current_password"), newUsername, newPassword); err != nil {
-			status := http.StatusBadRequest
-			if errors.Is(err, errWrongPassword) {
-				status = http.StatusUnauthorized
-			}
-			view.Message = err.Error()
-			renderAccessView(w, status, view)
+		if err := a.changeCredentials(body.CurrentPassword, body.Username, body.NewPassword); err != nil {
+			writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 		// 所有旧会话已失效；给当前浏览器发新会话，沿用原来的“保持登录”选择。
@@ -193,9 +185,10 @@ func (a *adminAuth) account(w http.ResponseWriter, r *http.Request, session admi
 			lifetime = adminRememberLifetime
 		}
 		a.setCookie(w, "session", a.createSession(lifetime), lifetime)
-		http.Redirect(w, r, "/account?saved=1", http.StatusSeeOther)
+		writeRuleJSON(w, http.StatusOK, map[string]any{"username": a.currentUsername()})
 	default:
-		adminMethodNotAllowed(w)
+		w.Header().Set("Allow", "GET, HEAD, PUT")
+		writeRuleJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	}
 }
 

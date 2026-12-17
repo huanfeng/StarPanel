@@ -303,8 +303,13 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 			a.logout(w, r, id, session)
 			return
 		}
-		if r.URL.Path == "/account" {
+		if r.URL.Path == "/api/account" {
 			a.account(w, r, session)
+			return
+		}
+		if r.URL.Path == "/account" {
+			// 旧地址：账号管理已并入设置页。
+			http.Redirect(w, r, "/settings#account", http.StatusSeeOther)
 			return
 		}
 		if r.URL.Path == "/api/session" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
@@ -336,26 +341,15 @@ func (a *adminAuth) showLogin(w http.ResponseWriter, status int, message string)
 	renderAccessForm(w, status, csrf, message, false)
 }
 
-// accessView 是 login.html 模板的数据：登录、退出确认、账号设置三种页面共用。
-type accessView struct {
-	CSRF     string
-	Message  string
-	Logout   bool
-	Account  bool
-	Username string
-	Notice   string
-	Editable bool
-}
-
 func renderAccessForm(w http.ResponseWriter, status int, csrf, message string, logout bool) {
-	renderAccessView(w, status, accessView{CSRF: csrf, Message: message, Logout: logout})
-}
-
-func renderAccessView(w http.ResponseWriter, status int, view accessView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = loginPage.Execute(w, view)
+	_ = loginPage.Execute(w, struct {
+		CSRF    string
+		Message string
+		Logout  bool
+	}{csrf, message, logout})
 }
 
 func (a *adminAuth) login(w http.ResponseWriter, r *http.Request) {
