@@ -8,6 +8,7 @@ import (
 // navItem 是左侧菜单的一项：有 Href 的是页面链接，有 Children 的是可折叠的功能分组。
 type navItem struct {
 	Label    string
+	Key      string // 分组的稳定标识，用于记住折叠状态
 	Href     string
 	Icon     string
 	Children []navItem
@@ -16,12 +17,12 @@ type navItem struct {
 // navTree 是全站唯一的菜单定义。各页面 HTML 里只保留 <!--#sidebar--> 占位符，由 withSidebar 替换。
 var navTree = []navItem{
 	{Label: "概览", Href: "/", Icon: "overview"},
-	{Label: "内网穿透", Icon: "rules", Children: []navItem{
+	{Label: "内网穿透", Key: "net", Icon: "rules", Children: []navItem{
 		{Label: "STUN 穿透", Href: "/traversal"},
 	}},
 	{Label: "端口转发", Href: "/forward", Icon: "forward"},
 	{Label: "动态域名", Href: "/ddns", Icon: "ddns"},
-	{Label: "Web 服务", Icon: "proxy", Children: []navItem{
+	{Label: "Web 服务", Key: "web", Icon: "proxy", Children: []navItem{
 		{Label: "反向代理", Href: "/proxy"},
 		{Label: "证书", Href: "/certs"},
 	}},
@@ -59,7 +60,7 @@ func renderSidebar(current string) string {
 			class += " has-current"
 		}
 		id := "nav-group-" + string(rune('a'+i))
-		b.WriteString(`        <div class="` + class + `" data-nav-group="` + html.EscapeString(item.Label) + `">
+		b.WriteString(`        <div class="` + class + `" data-nav-group="` + item.Key + `">
           <button class="nav-link nav-group-head" type="button" aria-expanded="true" aria-controls="` + id + `"><span class="nav-icon ` + item.Icon + `" aria-hidden="true"></span>` + html.EscapeString(item.Label) + `<span class="nav-caret" aria-hidden="true"></span></button>
           <div class="nav-group-items" id="` + id + `">
 `)

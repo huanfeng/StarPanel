@@ -16,11 +16,9 @@
     <div class="console-main">
       <header class="topbar">
         <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><span>Web 服务</span><span aria-hidden="true">/</span><strong>证书</strong></div>
+        <p class="topbar-desc">通过 ACME 自动签发和续期 HTTPS 证书。反向代理会自动使用与域名匹配的证书。</p>
       </header>
       <main class="content ddns-console">
-        <header class="page-head">
-          <div><h1>证书</h1><p>通过 ACME 自动签发和续期 HTTPS 证书。反向代理会自动使用与域名匹配的证书。</p></div>
-        </header>
         <section class="acme-block" data-feature-section="acme" aria-label="ACME 自动证书">
           <section class="feature-bar" data-feature-bar="acme" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>ACME 自动证书</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="ACME 自动证书功能开关" disabled></button></section>
           <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>ACME 自动证书当前已关闭</h3><p>此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>

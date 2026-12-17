@@ -16,10 +16,10 @@ func TestPagesHaveSidebarWithCurrentItem(t *testing.T) {
 			t.Fatalf("%s: exactly the current page must be highlighted", path)
 		}
 	}
-	if !strings.Contains(traversalHTML, `<div class="nav-group has-current" data-nav-group="内网穿透">`) {
+	if !strings.Contains(traversalHTML, `<div class="nav-group has-current" data-nav-group="net">`) {
 		t.Fatal("the group holding the current page must be marked")
 	}
-	if !strings.Contains(certsHTML, `<div class="nav-group has-current" data-nav-group="Web 服务">`) {
+	if !strings.Contains(certsHTML, `<div class="nav-group has-current" data-nav-group="web">`) {
 		t.Fatal("certs belongs to the Web 服务 group")
 	}
 }

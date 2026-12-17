@@ -78,14 +78,11 @@
     <div class="console-main">
       <header class="topbar">
         <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>网络诊断</strong></div>
+        <p class="topbar-desc">检查公网映射、双方连通性和 HTTPS 验证结果。</p>
         <span class="live-pill" id="diagnostic-connection" data-state="live">本机服务</span>
       </header>
       <main class="content diagnostics">
-        <header class="diag-heading">
-          <div>
-            <h1>网络诊断</h1>
-            <p>检查公网映射、双方连通性和 HTTPS 验证结果。</p>
-          </div>
+        <header class="page-head">
           <a class="diag-button" href="/diagnostics">刷新结果</a>
         </header>
         <p class="diag-notice" id="job-status" role="status" data-busy="{{.Busy}}" {{if .TCPEnabled}}data-watch{{end}}>{{if .Busy}}测试进行中 · {{.Busy}}{{end}}</p>

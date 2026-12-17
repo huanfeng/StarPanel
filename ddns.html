@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>DDNS · EasyPanel</title>
+  <title>动态域名 · EasyPanel</title>
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="stylesheet" href="/console.css">
   <script src="/ui.js"></script>
@@ -15,12 +15,12 @@
     <!--#sidebar-->
     <div class="console-main">
       <header class="topbar">
-        <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>DDNS</strong></div>
+        <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>动态域名</strong></div>
+        <p class="topbar-desc">定时获取本机公网 IP，并更新到 Cloudflare 或通过 Webhook 通知其它服务。</p>
         <p class="live-pill" id="connection-status" role="status">正在连接</p>
       </header>
       <main class="content ddns-console">
         <header class="page-head">
-          <div><h1>DDNS</h1><p>定时获取本机公网 IP，并更新到 Cloudflare 或通过 Webhook 通知其它服务。</p></div>
           <button id="new-task" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加任务</button>
         </header>
         <section class="feature-bar" data-feature-bar="ddns" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>DDNS</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="DDNS功能开关" disabled></button></section>

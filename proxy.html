@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Web 反代 · EasyPanel</title>
+  <title>反向代理 · EasyPanel</title>
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="stylesheet" href="/console.css">
   <script src="/ui.js"></script>
@@ -15,12 +15,12 @@
     <!--#sidebar-->
     <div class="console-main">
       <header class="topbar">
-        <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>Web 反代</strong></div>
+        <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><span>Web 服务</span><span aria-hidden="true">/</span><strong>反向代理</strong></div>
+        <p class="topbar-desc">按域名与路径把 HTTP/HTTPS 请求转发到内网服务，可配置证书、访问控制与请求头改写。</p>
         <p class="live-pill" id="connection-status" role="status">正在连接</p>
       </header>
       <main class="content ddns-console">
         <header class="page-head">
-          <div><h1>Web 反代</h1><p>按域名与路径把 HTTP/HTTPS 请求转发到内网服务，可配置证书、访问控制与请求头改写。</p></div>
           <button id="new-site" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加站点</button>
         </header>
         <section class="feature-bar" data-feature-bar="proxy" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>Web 反代</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="Web 反代功能开关" disabled></button></section>

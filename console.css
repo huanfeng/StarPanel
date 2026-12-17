@@ -104,6 +104,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 /* 菜单分组：标题按钮可折叠，子项缩进 */
 .nav-group { display: grid; gap: 3px; }
 .nav-group-head { width: 100%; font: inherit; font-weight: 550; text-align: left; background: none; cursor: pointer; }
+.sidebar .nav-group-head:hover:not(:disabled) { border-color: transparent; background: #203352; color: #fff; }
 .nav-group.has-current > .nav-group-head { color: #fff; }
 .nav-caret { width: 7px; height: 7px; margin-left: auto; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-2px, -1px); opacity: .7; transition: transform .15s; }
 .nav-group.is-collapsed .nav-caret { transform: rotate(-45deg); }
@@ -150,8 +151,15 @@ main[data-tab="settings"] #new-rule, main:not([data-tab="settings"]) #stun-save 
 .live-pill[data-state="live"]::before { background: #1a9b6a; }
 .live-pill[data-state="offline"] { color: var(--error); }
 .live-pill[data-state="offline"]::before { background: #cb4458; }
-.content { width: min(100%, 1540px); margin-inline: auto; padding: 32px clamp(18px, 3.2vw, 42px) 40px; }
-.page-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 24px; }
+.content { width: min(100%, 1540px); margin-inline: auto; padding: 22px clamp(18px, 3.2vw, 42px) 40px; }
+/* 页面操作栏：不再显示大标题（页名在面包屑、说明在顶栏），只放操作按钮，靠右对齐 */
+.page-head { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+.page-head.has-tabs { justify-content: space-between; align-items: flex-end; border-bottom: 1px solid var(--line); }
+.page-head.has-tabs .page-tabs { margin: 0; border-bottom: 0; }
+.page-head.has-tabs > button { margin-bottom: 7px; }
+html[data-feature-off] .page-head .page-tabs { display: none; }
+html[data-feature-off] .page-head.has-tabs { border-bottom: 0; }
+.topbar-desc { flex: 1; min-width: 0; margin: 0 auto 0 6px; padding-left: 14px; border-left: 1px solid var(--line); color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 h1 { font-size: clamp(25px, 2.65vw, 32px); line-height: 1.25; letter-spacing: -.04em; }
 h2 { font-size: 17px; line-height: 1.35; }
 .page-head p { margin-top: 6px; color: var(--muted); }
@@ -360,6 +368,7 @@ dialog::backdrop { background: #12213a66; }
   .side-nav-foot + .sidebar-foot { margin-top: 0; }
   .nav-link { min-height: 36px; padding-inline: 8px; gap: 6px; font-size: 13px; }
   .topbar { min-height: 49px; padding-inline: 16px; }
+  .topbar-desc { display: none; }
   .content { padding: 22px 16px 28px; }
   .page-head { margin-bottom: 17px; }
 }

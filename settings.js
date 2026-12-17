@@ -127,10 +127,10 @@
     const username = field("username").value.trim();
     const newPassword = field("new_password").value;
     if (!username) return setStatus("请填写账号。", true);
+    if (!field("current_password").value) return setStatus("请填写当前密码。", true);
     if (newPassword !== field("confirm_password").value) return setStatus("两次输入的新密码不一致。", true);
     if (newPassword && [...newPassword].length < 6) return setStatus("新密码至少 6 个字符。", true);
     if (!newPassword && username === savedUsername) return setStatus("账号和密码都没有变化。", true);
-    if (!field("current_password").value) return setStatus("请填写当前密码。", true);
     accountSave.disabled = true;
     setStatus("正在保存…");
     try {

@@ -16,11 +16,9 @@
     <div class="console-main">
       <header class="topbar">
         <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>设置</strong></div>
+        <p class="topbar-desc">开启或关闭各项功能，管理登录账号。</p>
       </header>
       <main class="content settings-console">
-        <header class="page-head">
-          <div><h1>设置</h1><p>开启或关闭各项功能，管理登录账号。</p></div>
-        </header>
         <div class="page-tabs" role="tablist" aria-label="设置" data-tabs>
           <button type="button" role="tab" data-tab="features">功能开关</button>
           <button type="button" role="tab" data-tab="account">账号</button>
@@ -42,6 +40,11 @@
                 <input id="account_username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="64">
               </div>
               <div class="field">
+                <label for="account_current_password">当前密码</label>
+                <input id="account_current_password" name="current_password" type="password" autocomplete="current-password" required maxlength="1024" aria-describedby="account-current-help">
+                <p class="help" id="account-current-help">修改前需验证当前密码；忘记密码时，删除数据目录里的 rules.json.admin.json 并重启，即恢复为初始账号和密码。</p>
+              </div>
+              <div class="field">
                 <label for="account_new_password">新密码</label>
                 <input id="account_new_password" name="new_password" type="password" autocomplete="new-password" maxlength="1024" aria-describedby="account-password-help">
                 <p class="help" id="account-password-help">留空则不修改密码；至少 6 个字符。</p>
@@ -49,11 +52,6 @@
               <div class="field">
                 <label for="account_confirm_password">确认新密码</label>
                 <input id="account_confirm_password" name="confirm_password" type="password" autocomplete="new-password" maxlength="1024">
-              </div>
-              <div class="field">
-                <label for="account_current_password">当前密码</label>
-                <input id="account_current_password" name="current_password" type="password" autocomplete="current-password" required maxlength="1024" aria-describedby="account-current-help">
-                <p class="help" id="account-current-help">修改前需验证当前密码。忘记密码时，删除数据目录里的 rules.json.admin.json 并重启，即恢复为初始账号和密码。</p>
               </div>
               <div class="settings-actions">
                 <button id="account-save" class="primary" type="submit" disabled>保存</button>

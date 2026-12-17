@@ -929,7 +929,8 @@
     for (const bar of document.querySelectorAll("[data-tabs]")) {
       const buttons = [...bar.querySelectorAll("[data-tab]")];
       if (!buttons.length) continue;
-      const scope = bar.parentElement;
+      // 标签栏可能放在页面操作栏里（与按钮同一行），面板则是 main 的直接子元素。
+      const scope = bar.closest("main") || bar.parentElement;
       const panels = new Map([...scope.querySelectorAll(":scope > [data-tab-panel]")].map((panel) => [panel.dataset.tabPanel, panel]));
       const first = buttons[0].dataset.tab;
       const select = (name, updateHash) => {
@@ -970,15 +971,24 @@
   }
 
   // ---------------------------------------------------------------- 侧边栏分组折叠
-  // 折叠状态按分组名记在 localStorage；当前页所在的分组始终展开。
+  // 折叠状态按分组标识记在 localStorage；当前页所在的分组始终展开。
+  // 本脚本在 <head> 中同步执行：此刻就注入一段按记忆状态折叠的 CSS，首帧即为最终状态，
+  // 不会先画成展开再收起（也不会触发箭头的旋转动画）。DOM 就绪后改由 .is-collapsed 类接管。
   const NAV_KEY = "easypanel.nav-collapsed";
+  let navCollapsed;
+  try {
+    navCollapsed = new Set(JSON.parse(localStorage.getItem(NAV_KEY) || "[]").filter((key) => /^[a-z0-9-]+$/.test(key)));
+  } catch {
+    navCollapsed = new Set();
+  }
+  const navEarlyStyle = document.createElement("style");
+  navEarlyStyle.textContent = [...navCollapsed].map((key) =>
+    `.nav-group[data-nav-group="${key}"]:not(.has-current)>.nav-group-items{display:none}` +
+    `.nav-group[data-nav-group="${key}"]:not(.has-current) .nav-caret{transform:rotate(-45deg)}`).join("");
+  if (navEarlyStyle.textContent) document.head.append(navEarlyStyle);
+
   function initNavGroups() {
-    let collapsed;
-    try {
-      collapsed = new Set(JSON.parse(localStorage.getItem(NAV_KEY) || "[]"));
-    } catch {
-      collapsed = new Set();
-    }
+    const collapsed = navCollapsed;
     for (const group of document.querySelectorAll(".nav-group")) {
       const head = group.querySelector(".nav-group-head");
       const name = group.dataset.navGroup || "";
@@ -987,6 +997,7 @@
         head?.setAttribute("aria-expanded", String(!fold));
       };
       apply(collapsed.has(name) && !group.classList.contains("has-current"));
+      navEarlyStyle.remove();
       head?.addEventListener("click", () => {
         const fold = !group.classList.contains("is-collapsed");
         apply(fold);
