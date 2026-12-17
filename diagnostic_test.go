@@ -25,7 +25,7 @@ func TestTCPDiagnosticUsesSavedSelectionAndShowsBothExitRegions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Set(stunconfig.Config{TCPManual: china + "\n" + us, TCPActive: &[]string{china}}); err != nil {
+	if _, err := store.Set(stunconfig.Config{TCPServers: []string{china}}); err != nil {
 		t.Fatal(err)
 	}
 	app := &webApp{ctx: t.Context(), cfg: webConfig{network: "udp4"}, host: "127.0.0.1:8789", csrf: "diag-csrf", stunSettings: store}

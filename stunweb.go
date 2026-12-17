@@ -26,7 +26,24 @@ func (a *webApp) stunRoutes(mux *http.ServeMux) {
 		a.writeSTUNSettings(w, a.stunSettings.Snapshot())
 	})
 	mux.HandleFunc("PUT /api/stun", a.stunMutation)
-	mux.HandleFunc("POST /api/stun/{protocol}/refresh", a.stunMutation)
+	mux.HandleFunc("POST /api/stun/{protocol}/fetch", a.stunFetch)
+}
+
+// stunFetch 下载公共在线列表的前几项交给页面填入文本框，由用户确认后再保存。
+func (a *webApp) stunFetch(w http.ResponseWriter, r *http.Request) {
+	if !a.allowMutation(w, r) {
+		return
+	}
+	servers, err := a.stunSettings.Fetch(r.Context(), r.PathValue("protocol"))
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, stunconfig.ErrProtocol) {
+			status = http.StatusBadRequest
+		}
+		writeRuleJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeRuleJSON(w, http.StatusOK, map[string][]string{"servers": servers})
 }
 
 func (a *webApp) stunMutation(w http.ResponseWriter, r *http.Request) {
@@ -34,24 +51,14 @@ func (a *webApp) stunMutation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	before := a.stunSettings.Snapshot()
-	var snapshot stunconfig.Snapshot
-	var err error
-	status := http.StatusBadRequest
-	if r.Method == http.MethodPut {
-		var cfg *stunconfig.Config
-		if !decodeWebJSON(w, r, &cfg) || cfg == nil {
-			writeRuleJSON(w, status, map[string]string{"error": "STUN 配置 JSON 无效"})
-			return
-		}
-		snapshot, err = a.stunSettings.Set(*cfg)
-	} else {
-		snapshot, err = a.stunSettings.Refresh(r.Context(), r.PathValue("protocol"))
-		if !errors.Is(err, stunconfig.ErrProtocol) {
-			status = http.StatusBadGateway
-		}
+	var cfg *stunconfig.Config
+	if !decodeWebJSON(w, r, &cfg) || cfg == nil {
+		writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": "STUN 配置 JSON 无效"})
+		return
 	}
+	snapshot, err := a.stunSettings.Set(*cfg)
 	if err != nil {
-		writeRuleJSON(w, status, map[string]string{"error": err.Error()})
+		writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	a.applySTUNSettings(before, snapshot)

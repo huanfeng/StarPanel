@@ -81,9 +81,9 @@ func (a *webApp) diagnosticChoices() (tcp, udp diagnosticChoices) {
 		return view
 	}
 	return build("tcp", a.globalDiagnosticServers("tcp"), snapshot.TCPDiagnostic,
-			snapshot.TCPServers, snapshot.TCPFeed.Servers, snapshot.BuiltinTCPServers),
+			snapshot.TCPServers, snapshot.BuiltinTCPServers),
 		build("udp", a.globalDiagnosticServers("udp"), snapshot.UDPDiagnostic,
-			snapshot.UDPServers, snapshot.UDPFeed.Servers, snapshot.BuiltinUDPServers)
+			snapshot.UDPServers, snapshot.BuiltinUDPServers)
 }
 
 func (a *webApp) startDiagnostic(w http.ResponseWriter, r *http.Request) bool {

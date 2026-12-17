@@ -55,8 +55,7 @@ func TestSTUNSettingsUpdateInheritedRuleOnSameSocket(t *testing.T) {
 	inherited := waitMapping("Inherited", firstMapping)
 	pinned := waitMapping("Pinned", firstMapping)
 	body, err := json.Marshal(stunconfig.Config{
-		UDPManual: first + "\n" + second,
-		UDPActive: &[]string{second, first},
+		UDPServers: []string{second, first},
 	})
 	if err != nil {
 		t.Fatal(err)

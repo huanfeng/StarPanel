@@ -1,6 +1,7 @@
 package stunconfig
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,27 +17,18 @@ import (
 )
 
 const (
-	autoFeedServers = 8
+	// importServers 是「从在线列表导入」最多填入的条目数：列表按顺序逐个尝试，太长没有意义。
+	importServers   = 16
 	maxConfigBytes  = 512 << 10
+	settingsVersion = 2
 )
 
 var ErrProtocol = errors.New("协议必须为 TCP 或 UDP")
 
+// Config 是每个协议的一份全局服务器列表，按顺序优先；空列表表示使用内置默认列表。
 type Config struct {
-	TCPManual  string    `json:"tcp_manual"`
-	UDPManual  string    `json:"udp_manual"`
-	TCPActive  *[]string `json:"tcp_active"`
-	UDPActive  *[]string `json:"udp_active"`
-	TCPServers []string  `json:"tcp_servers,omitempty"`
-	UDPServers []string  `json:"udp_servers,omitempty"`
-	TCPFeedURL string    `json:"tcp_feed_url"`
-	UDPFeedURL string    `json:"udp_feed_url"`
-}
-
-type Feed struct {
-	URL       string    `json:"url"`
-	Servers   []string  `json:"servers"`
-	UpdatedAt time.Time `json:"updated_at,omitzero"`
+	TCPServers []string `json:"tcp_servers"`
+	UDPServers []string `json:"udp_servers"`
 }
 
 type Snapshot struct {
@@ -45,8 +37,6 @@ type Snapshot struct {
 	UDPDiagnostic       *[]string `json:"udp_diagnostic"`
 	BuiltinTCPServers   []string  `json:"builtin_tcp_servers"`
 	BuiltinUDPServers   []string  `json:"builtin_udp_servers"`
-	TCPFeed             Feed      `json:"tcp_feed"`
-	UDPFeed             Feed      `json:"udp_feed"`
 	EffectiveTCPServers []string  `json:"effective_tcp_servers"`
 	EffectiveUDPServers []string  `json:"effective_udp_servers"`
 }
@@ -54,8 +44,6 @@ type Snapshot struct {
 type settings struct {
 	Version int `json:"version"`
 	Config
-	TCPFeed       Feed      `json:"tcp_feed"`
-	UDPFeed       Feed      `json:"udp_feed"`
 	TCPDiagnostic *[]string `json:"tcp_diagnostic"`
 	UDPDiagnostic *[]string `json:"udp_diagnostic"`
 }
@@ -67,11 +55,10 @@ type Store struct {
 	transport   http.RoundTripper
 	mu          sync.RWMutex
 	saved       settings
-	refreshID   map[string]uint64
 }
 
 // Open reads existing settings without making a network request. The fallback
-// server lists are used when there is no explicit setting or cached feed.
+// server lists are used when a protocol has no configured servers.
 func Open(path string, fallbackTCP, fallbackUDP []string) (*Store, error) {
 	tcp, err := normalizeServers(fallbackTCP, false)
 	if err != nil {
@@ -81,14 +68,15 @@ func Open(path string, fallbackTCP, fallbackUDP []string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("UDP STUN 默认服务器: %w", err)
 	}
-	saved, err := readSettings(path)
+	saved, migrated, err := readSettings(path, tcp, udp)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{
-		path: path, fallbackTCP: tcp, fallbackUDP: udp, saved: saved,
-		refreshID: make(map[string]uint64),
-	}, nil
+	if migrated {
+		// 旧格式只在内存中迁移也能用，写回失败不影响启动，下次保存时会再写。
+		_ = writeSettings(path, saved)
+	}
+	return &Store{path: path, fallbackTCP: tcp, fallbackUDP: udp, saved: saved}, nil
 }
 
 func (s *Store) Snapshot() Snapshot {
@@ -102,9 +90,9 @@ func (s *Store) Servers(protocol string) []string {
 	defer s.mu.RUnlock()
 	switch protocol {
 	case "tcp":
-		return effective(s.saved.TCPActive, s.saved.TCPServers, s.saved.TCPFeed.Servers, s.fallbackTCP)
+		return effective(s.saved.TCPServers, s.fallbackTCP)
 	case "udp":
-		return effective(s.saved.UDPActive, s.saved.UDPServers, s.saved.UDPFeed.Servers, s.fallbackUDP)
+		return effective(s.saved.UDPServers, s.fallbackUDP)
 	default:
 		return nil
 	}
@@ -120,11 +108,6 @@ func (s *Store) Set(config Config) (Snapshot, error) {
 	next.Config = config
 	if err := writeSettings(s.path, next); err != nil {
 		return s.snapshot(), err
-	}
-	for _, protocol := range []string{"tcp", "udp"} {
-		if next.source(protocol) != s.saved.source(protocol) {
-			s.refreshID[protocol]++
-		}
 	}
 	s.saved = next
 	return s.snapshot(), nil
@@ -155,64 +138,37 @@ func (s *Store) SetDiagnostic(protocol string, servers *[]string) error {
 	return nil
 }
 
-// Refresh replaces one cached feed after a successful download and validation.
-// A failing refresh leaves both the last successful feed and the manual list in place.
-func (s *Store) Refresh(ctx context.Context, protocol string) (Snapshot, error) {
-	if protocol != "tcp" && protocol != "udp" {
-		return s.Snapshot(), ErrProtocol
+// Fetch downloads the public always-online list for one protocol and returns
+// its first entries. Nothing is saved: the page puts them into the list for review.
+func (s *Store) Fetch(ctx context.Context, protocol string) ([]string, error) {
+	source := DefaultUDPFeedURL
+	switch protocol {
+	case "tcp":
+		source = DefaultTCPFeedURL
+	case "udp":
+	default:
+		return nil, ErrProtocol
 	}
-	s.mu.Lock()
-	source := s.saved.source(protocol)
-	s.refreshID[protocol]++
-	refreshID := s.refreshID[protocol]
-	s.mu.Unlock()
 	servers, err := fetchFeed(ctx, s.transport, source)
 	if err != nil {
-		return s.Snapshot(), err
+		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return s.snapshot(), err
-	}
-	if refreshID != s.refreshID[protocol] {
-		return s.snapshot(), errors.New("STUN 列表更新请求已被更新的设置或请求替代")
-	}
-	next := s.saved
-	list := Feed{URL: source, Servers: servers, UpdatedAt: time.Now().UTC()}
-	if protocol == "tcp" {
-		next.TCPFeed = list
-	} else {
-		next.UDPFeed = list
-	}
-	if err := writeSettings(s.path, next); err != nil {
-		return s.snapshot(), err
-	}
-	s.saved = next
-	return s.snapshot(), nil
+	return servers[:min(len(servers), importServers)], nil
 }
 
 func (s *Store) snapshot() Snapshot {
-	config := s.saved.Config
-	config.TCPServers = slices.Clone(config.TCPServers)
-	config.UDPServers = slices.Clone(config.UDPServers)
-	config.TCPActive = cloneSelection(config.TCPActive)
-	config.UDPActive = cloneSelection(config.UDPActive)
 	return Snapshot{
-		Config:            config,
-		TCPDiagnostic:     cloneSelection(s.saved.TCPDiagnostic),
-		UDPDiagnostic:     cloneSelection(s.saved.UDPDiagnostic),
-		BuiltinTCPServers: append([]string{}, s.fallbackTCP...),
-		BuiltinUDPServers: append([]string{}, s.fallbackUDP...),
-		TCPFeed:           cloneFeed(s.saved.TCPFeed), UDPFeed: cloneFeed(s.saved.UDPFeed),
-		EffectiveTCPServers: effective(config.TCPActive, config.TCPServers, s.saved.TCPFeed.Servers, s.fallbackTCP),
-		EffectiveUDPServers: effective(config.UDPActive, config.UDPServers, s.saved.UDPFeed.Servers, s.fallbackUDP),
+		Config: Config{
+			TCPServers: slices.Clone(s.saved.TCPServers),
+			UDPServers: slices.Clone(s.saved.UDPServers),
+		},
+		TCPDiagnostic:       cloneSelection(s.saved.TCPDiagnostic),
+		UDPDiagnostic:       cloneSelection(s.saved.UDPDiagnostic),
+		BuiltinTCPServers:   slices.Clone(s.fallbackTCP),
+		BuiltinUDPServers:   slices.Clone(s.fallbackUDP),
+		EffectiveTCPServers: effective(s.saved.TCPServers, s.fallbackTCP),
+		EffectiveUDPServers: effective(s.saved.UDPServers, s.fallbackUDP),
 	}
-}
-
-func cloneFeed(feed Feed) Feed {
-	feed.Servers = append([]string{}, feed.Servers...)
-	return feed
 }
 
 func cloneSelection(active *[]string) *[]string {
@@ -223,49 +179,30 @@ func cloneSelection(active *[]string) *[]string {
 	return &cloned
 }
 
-func effective(active *[]string, configured, cached, fallback []string) []string {
-	if active != nil {
-		return append([]string{}, (*active)...)
-	}
+func effective(configured, fallback []string) []string {
 	if len(configured) > 0 {
 		return slices.Clone(configured)
 	}
-	if len(cached) > 0 {
-		return slices.Clone(cached[:min(len(cached), autoFeedServers)])
-	}
-	return append([]string{}, fallback...)
+	return slices.Clone(fallback)
 }
 
 func (c *Config) normalize() error {
 	var err error
-	if c.TCPManual, c.TCPServers, err = normalizeManual(c.TCPManual, c.TCPServers); err != nil {
+	if c.TCPServers, err = normalizeList(c.TCPServers); err != nil {
 		return fmt.Errorf("TCP STUN 服务器: %w", err)
 	}
-	if c.UDPManual, c.UDPServers, err = normalizeManual(c.UDPManual, c.UDPServers); err != nil {
+	if c.UDPServers, err = normalizeList(c.UDPServers); err != nil {
 		return fmt.Errorf("UDP STUN 服务器: %w", err)
-	}
-	if c.TCPActive, err = normalizeSelection(c.TCPActive); err != nil {
-		return fmt.Errorf("TCP STUN 生效列表: %w", err)
-	}
-	if c.UDPActive, err = normalizeSelection(c.UDPActive); err != nil {
-		return fmt.Errorf("UDP STUN 生效列表: %w", err)
-	}
-	if c.TCPFeedURL, err = normalizeFeedURL(c.TCPFeedURL); err != nil {
-		return fmt.Errorf("TCP STUN 列表来源: %w", err)
-	}
-	if c.UDPFeedURL, err = normalizeFeedURL(c.UDPFeedURL); err != nil {
-		return fmt.Errorf("UDP STUN 列表来源: %w", err)
 	}
 	return nil
 }
 
-func normalizeManual(text string, legacy []string) (string, []string, error) {
-	if text == "" {
-		servers, err := normalizeServers(legacy, false)
-		return strings.Join(servers, "\n"), servers, err
+func normalizeList(entries []string) ([]string, error) {
+	servers, err := normalizeServers(entries, true)
+	if len(servers) == 0 {
+		servers = nil
 	}
-	servers, err := normalizeServers(strings.Split(strings.TrimPrefix(text, "\ufeff"), "\n"), true)
-	return text, servers, err
+	return servers, err
 }
 
 func normalizeSelection(active *[]string) (*[]string, error) {
@@ -276,65 +213,136 @@ func normalizeSelection(active *[]string) (*[]string, error) {
 	return &servers, err
 }
 
-func (s settings) source(protocol string) string {
-	if protocol == "tcp" {
-		if s.TCPFeedURL != "" {
-			return s.TCPFeedURL
-		}
-		return DefaultTCPFeedURL
-	}
-	if s.UDPFeedURL != "" {
-		return s.UDPFeedURL
-	}
-	return DefaultUDPFeedURL
+// legacySettings 是版本 1 的格式：手动、远程、内置三个来源加自选优先级。
+type legacySettings struct {
+	Version       int        `json:"version"`
+	TCPManual     string     `json:"tcp_manual"`
+	UDPManual     string     `json:"udp_manual"`
+	TCPActive     *[]string  `json:"tcp_active"`
+	UDPActive     *[]string  `json:"udp_active"`
+	TCPServers    []string   `json:"tcp_servers,omitempty"`
+	UDPServers    []string   `json:"udp_servers,omitempty"`
+	TCPFeedURL    string     `json:"tcp_feed_url"`
+	UDPFeedURL    string     `json:"udp_feed_url"`
+	TCPFeed       legacyFeed `json:"tcp_feed"`
+	UDPFeed       legacyFeed `json:"udp_feed"`
+	TCPDiagnostic *[]string  `json:"tcp_diagnostic"`
+	UDPDiagnostic *[]string  `json:"udp_diagnostic"`
 }
 
-func readSettings(path string) (settings, error) {
+type legacyFeed struct {
+	URL       string    `json:"url"`
+	Servers   []string  `json:"servers"`
+	UpdatedAt time.Time `json:"updated_at,omitzero"`
+}
+
+// migrate 把旧格式当时实际生效的列表保存为新列表；与内置列表相同则留空，继续跟随内置默认值。
+func (l legacySettings) migrate(fallbackTCP, fallbackUDP []string) (settings, error) {
+	pick := func(manual string, legacy []string, active *[]string, feed []string, fallback []string) ([]string, error) {
+		var configured []string
+		var err error
+		if manual != "" {
+			configured, err = normalizeServers(strings.Split(strings.TrimPrefix(manual, "\ufeff"), "\n"), true)
+		} else {
+			configured, err = normalizeServers(legacy, false)
+		}
+		if err != nil {
+			return nil, err
+		}
+		var list []string
+		switch {
+		case active != nil:
+			if list, err = normalizeServers(*active, false); err != nil {
+				return nil, err
+			}
+		case len(configured) > 0:
+			list = configured
+		case len(feed) > 0:
+			if list, err = normalizeServers(feed[:min(len(feed), 8)], false); err != nil {
+				return nil, err
+			}
+		}
+		if len(list) == 0 || slices.Equal(list, fallback) {
+			return nil, nil
+		}
+		return list, nil
+	}
+	var next settings
+	var err error
+	next.Version = settingsVersion
+	if next.TCPServers, err = pick(l.TCPManual, l.TCPServers, l.TCPActive, l.TCPFeed.Servers, fallbackTCP); err != nil {
+		return settings{}, fmt.Errorf("TCP STUN 服务器: %w", err)
+	}
+	if next.UDPServers, err = pick(l.UDPManual, l.UDPServers, l.UDPActive, l.UDPFeed.Servers, fallbackUDP); err != nil {
+		return settings{}, fmt.Errorf("UDP STUN 服务器: %w", err)
+	}
+	next.TCPDiagnostic, next.UDPDiagnostic = l.TCPDiagnostic, l.UDPDiagnostic
+	return next, nil
+}
+
+func decodeStrict(data []byte, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return errors.New("STUN 配置文件格式无效")
+	}
+	return nil
+}
+
+func readSettings(path string, fallbackTCP, fallbackUDP []string) (settings, bool, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return settings{Version: 1}, nil
+		return settings{Version: settingsVersion}, false, nil
 	}
 	if err != nil {
-		return settings{}, err
+		return settings{}, false, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
 	if err != nil {
-		return settings{}, err
+		return settings{}, false, err
 	}
-	if info.Size() > maxConfigBytes {
-		return settings{}, errors.New("STUN 配置文件过大")
+	if len(data) > maxConfigBytes {
+		return settings{}, false, errors.New("STUN 配置文件过大")
+	}
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return settings{}, false, err
 	}
 	var saved settings
-	decoder := json.NewDecoder(io.LimitReader(f, maxConfigBytes))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&saved); err != nil {
-		return settings{}, err
-	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) || saved.Version != 1 {
-		return settings{}, errors.New("STUN 配置文件格式或版本无效")
-	}
-	if err := saved.Config.normalize(); err != nil {
-		return settings{}, err
+	migrated := false
+	switch head.Version {
+	case 1:
+		var legacy legacySettings
+		if err := decodeStrict(data, &legacy); err != nil {
+			return settings{}, false, err
+		}
+		if saved, err = legacy.migrate(fallbackTCP, fallbackUDP); err != nil {
+			return settings{}, false, err
+		}
+		migrated = true
+	case settingsVersion:
+		if err := decodeStrict(data, &saved); err != nil {
+			return settings{}, false, err
+		}
+		if err := saved.Config.normalize(); err != nil {
+			return settings{}, false, err
+		}
+	default:
+		return settings{}, false, errors.New("STUN 配置文件版本无效")
 	}
 	if saved.TCPDiagnostic, err = normalizeSelection(saved.TCPDiagnostic); err != nil {
-		return settings{}, err
+		return settings{}, false, err
 	}
 	if saved.UDPDiagnostic, err = normalizeSelection(saved.UDPDiagnostic); err != nil {
-		return settings{}, err
+		return settings{}, false, err
 	}
-	for _, feed := range []*Feed{&saved.TCPFeed, &saved.UDPFeed} {
-		if feed.URL, err = normalizeFeedURL(feed.URL); err != nil {
-			return settings{}, err
-		}
-		if len(feed.Servers) > maxFeedServers {
-			return settings{}, errors.New("已缓存的 STUN 列表过长")
-		}
-		if feed.Servers, err = normalizeServers(feed.Servers, false); err != nil {
-			return settings{}, err
-		}
-	}
-	return saved, nil
+	return saved, migrated, nil
 }
 
 func writeSettings(path string, saved settings) error {
@@ -350,9 +358,7 @@ func writeSettings(path string, saved settings) error {
 	defer f.Close()
 	encoder := json.NewEncoder(f)
 	encoder.SetIndent("", "  ")
-	// Only the manual text is persisted. The in-memory arrays also support
-	// effective selection and legacy API clients.
-	saved.TCPServers, saved.UDPServers = nil, nil
+	saved.Version = settingsVersion
 	if err := encoder.Encode(saved); err != nil {
 		return err
 	}

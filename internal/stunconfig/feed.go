@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	upstreamPath      = "/pradt2/always-online-stun/"
-	upstreamRaw       = "https://raw.githubusercontent.com" + upstreamPath + "master/"
+	upstreamRaw       = "https://raw.githubusercontent.com/pradt2/always-online-stun/master/"
 	DefaultTCPFeedURL = upstreamRaw + "valid_hosts_tcp.txt"
 	DefaultUDPFeedURL = upstreamRaw + "valid_hosts.txt"
 	maxFeedBytes      = 256 << 10
@@ -97,46 +96,6 @@ func parseFeed(body string) []string {
 		}
 	}
 	return servers
-}
-
-func normalizeFeedURL(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "", nil
-	}
-	if len(raw) > 2048 {
-		return "", errors.New("列表地址过长")
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Opaque != "" || u.Host == "" {
-		return "", errors.New("列表地址必须使用 HTTPS，且不能包含账号密码或片段")
-	}
-	host, ok := normalizeHost(u.Hostname())
-	if !ok || strings.HasSuffix(u.Host, ":") || (strings.HasPrefix(u.Host, "[") && !strings.Contains(host, ":")) {
-		return "", errors.New("列表地址的主机或端口无效")
-	}
-	if port := u.Port(); port != "" {
-		number, ok := parsePort(port)
-		if !ok {
-			return "", errors.New("列表地址的主机或端口无效")
-		}
-		u.Host = net.JoinHostPort(host, strconv.FormatUint(number, 10))
-	} else if strings.Contains(host, ":") {
-		u.Host = "[" + host + "]"
-	} else {
-		u.Host = host
-	}
-	if u.Host == "github.com" && u.RawPath == "" {
-		switch u.Path {
-		case upstreamPath + "blob/master/valid_hosts_tcp.txt":
-			u.Host = "raw.githubusercontent.com"
-			u.Path = upstreamPath + "master/valid_hosts_tcp.txt"
-		case upstreamPath + "blob/master/valid_hosts.txt":
-			u.Host = "raw.githubusercontent.com"
-			u.Path = upstreamPath + "master/valid_hosts.txt"
-		}
-	}
-	return u.String(), nil
 }
 
 func normalizeServers(entries []string, skipBlank bool) ([]string, error) {

@@ -572,9 +572,6 @@ select.ui-select-native {
 .toolbar .ui-select-btn { width: 122px; }
 .field .ui-select-btn { width: 100%; }
 .logs-toolbar .ui-select-btn { min-height: 36px; }
-.stun-console .ui-select-btn { padding: 7px 9px; border-color: var(--line); border-radius: 7px; }
-.stun-console .ui-select-btn:disabled { background: var(--raised); }
-.stun-console .stun-input-row button.ui-select-btn { flex: 1 1 auto; }
 .diag-form .ui-select-btn { min-height: 0; padding: .45rem .5rem; border-color: #dce4f2; border-radius: .5rem; background: #fff; color: #1a2842; }
 .ui-select-popup {
   position: fixed;
@@ -823,30 +820,16 @@ html[data-feature-off] .live-pill { display: none; }
 /* STUN 服务器设置（STUN 穿透页「设置」标签） */
 .stun-console .stun-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .stun-console .stun-panel { min-width: 0; margin: 0; padding: 18px; }
-.stun-console .stun-panel > header { margin-bottom: 12px; }
-.stun-console .stun-effective { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
-.stun-console .stun-effective-title, .stun-console .stun-label { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; color: var(--text); }
-.stun-console .stun-effective-title h3, .stun-console .stun-label label { font-size: 13px; font-weight: 650; }
-.stun-console .stun-source { font-size: 12px; font-weight: 600; color: var(--accent-hover); }
-.stun-console .stun-endpoints { display: flex; flex-wrap: wrap; gap: 5px; max-height: 144px; overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
-.stun-console .stun-endpoints li { max-width: 100%; padding: 2px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); overflow-wrap: anywhere; }
-.stun-console .stun-group { display: grid; gap: 6px; margin-top: 15px; }
-.stun-console .stun-group + .stun-group { padding-top: 15px; border-top: 1px solid var(--line); }
+.stun-console .stun-panel { display: grid; gap: 10px; align-content: start; }
+.stun-console .stun-panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.stun-console .stun-source { color: var(--muted); font-size: 12px; font-weight: 600; }
+.stun-console .stun-source[data-custom="true"] { color: var(--accent-hover); }
+.stun-console .stun-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .stun-console .stun-help { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.stun-console .stun-input-row { display: flex; align-items: stretch; gap: 7px; min-width: 0; }
 .stun-console textarea, .stun-console input, .stun-console select { width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); }
 .stun-console textarea { min-height: 125px; resize: vertical; font: 13px/1.5 var(--mono); }
 .stun-console select { text-overflow: ellipsis; }
 .stun-console input:disabled, .stun-console textarea:disabled, .stun-console select:disabled { background: var(--raised); }
-.stun-console .stun-selection { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
-.stun-console .stun-order { display: grid; gap: 1px; max-height: 270px; margin: 0; padding: 0; list-style: none; overflow: auto; border: 1px solid var(--line); border-radius: 7px; background: var(--line); }
-.stun-console .stun-order:empty { display: none; }
-.stun-console .stun-order li { display: grid; grid-template-columns: 2ch minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 5px 7px; background: var(--surface); }
-.stun-console .stun-order .mono { font-size: 12px; overflow-wrap: anywhere; }
-.stun-console .stun-position { color: var(--muted); font-size: 11px; text-align: right; }
-.stun-console .stun-order-actions { display: flex; gap: 3px; }
-.stun-console .stun-order-actions button { min-width: 32px; min-height: 32px; padding-inline: 5px; font-size: 13px; }
-.stun-console .stun-input-row button { flex-shrink: 0; }
 .stun-console .stun-feedback { margin: 0 0 13px; padding: 8px 11px; border-radius: 7px; background: var(--good-bg); color: var(--good); }
 .stun-console .stun-feedback.is-error { background: var(--error-bg); color: var(--error); }
 .stun-console .stun-feedback:empty { display: none; }
@@ -855,7 +838,6 @@ html[data-feature-off] .live-pill { display: none; }
 @media (max-width: 470px) {
   .stun-console .stun-panel { padding: 13px; }
   .stun-console .page-head { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
-  .stun-console .stun-order li { gap: 4px; padding-inline: 4px; }
 }
 
 /* 设置页 */
