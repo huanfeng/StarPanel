@@ -66,6 +66,10 @@ type persistedSessions struct {
 }
 
 type adminAuth struct {
+	// 以下凭据字段可在“账号设置”中修改，读写都须持有 mu（见 credentials）。
+	username     string
+	stored       bool   // 凭据来自网页设置保存的文件，而非环境变量
+	credPath     string // 网页修改凭据时写入的文件；为空则不允许在网页修改
 	usernameHash [32]byte
 	passwordHash [32]byte
 	salt         [16]byte
@@ -83,20 +87,21 @@ type adminAuth struct {
 	rateByAddr map[string]int
 }
 
+// adminPasswordMinLength 是管理密码的最短字符数。内网管理工具以方便为先，只做基本限制。
+const adminPasswordMinLength = 6
+
+func validAdminPassword(password string) bool {
+	return len(password) <= 1024 && utf8.ValidString(password) && utf8.RuneCountInString(password) >= adminPasswordMinLength && !strings.ContainsAny(password, "\x00\r\n")
+}
+
 func newAdminAuth(username, password string, secureCookie bool) (*adminAuth, error) {
 	if !adminUsernamePattern.MatchString(username) {
 		return nil, errors.New("EASYPANEL_ADMIN_USER must be 1–64 ASCII letters, digits, or ._@-, beginning with a letter or digit")
 	}
-	if len(password) > 1024 || !utf8.ValidString(password) || utf8.RuneCountInString(password) < 12 || strings.ContainsAny(password, "\x00\r\n") {
-		return nil, errors.New("the EasyPanel admin password requires at least 12 characters and at most 1024 bytes without NUL or line breaks")
+	if !validAdminPassword(password) {
+		return nil, errors.New("the EasyPanel admin password requires at least 6 characters and at most 1024 bytes without NUL or line breaks")
 	}
-	auth := &adminAuth{
-		usernameHash: sha256.Sum256([]byte(username)),
-		secureCookie: secureCookie,
-		workers:      make(chan struct{}, 2),
-		now:          time.Now,
-		sessions:     make(map[[32]byte]adminSession),
-	}
+	auth := newAdminAuthBase(username, secureCookie)
 	rand.Read(auth.salt[:])
 	derived, err := pbkdf2.Key(sha256.New, password, auth.salt[:], adminPasswordIterations, sha256.Size)
 	if err != nil {
@@ -104,6 +109,24 @@ func newAdminAuth(username, password string, secureCookie bool) (*adminAuth, err
 	}
 	auth.passwordHash = [32]byte(derived)
 	return auth, nil
+}
+
+func newAdminAuthBase(username string, secureCookie bool) *adminAuth {
+	return &adminAuth{
+		username:     username,
+		usernameHash: sha256.Sum256([]byte(username)),
+		secureCookie: secureCookie,
+		workers:      make(chan struct{}, 2),
+		now:          time.Now,
+		sessions:     make(map[[32]byte]adminSession),
+	}
+}
+
+// credentials 返回当前凭据的快照，供登录校验使用。
+func (a *adminAuth) credentials() (usernameHash, passwordHash [32]byte, salt [16]byte) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.usernameHash, a.passwordHash, a.salt
 }
 
 // setSessionStore 启用“保持登录”会话的磁盘持久化。path 为空则保持纯内存行为。
@@ -116,7 +139,10 @@ func (a *adminAuth) setSessionStore(path, password string) {
 		return
 	}
 	// 密码只在此处用于派生绑定密钥，不会保存。盐取账号哈希，所以账号或密码任一变化密钥都会变。
-	if key, err := pbkdf2.Key(sha256.New, password, append([]byte("easypanel-session-binding-v1\x00"), a.usernameHash[:]...), sessionBindingIterations, sha256.Size); err == nil {
+	// 网页设置的凭据没有明文密码可用，改由保存的密码哈希派生（见 storedBindingKey）。
+	if a.stored {
+		a.credKey = a.storedBindingKeyLocked()
+	} else if key, err := pbkdf2.Key(sha256.New, password, append([]byte("easypanel-session-binding-v1\x00"), a.usernameHash[:]...), sessionBindingIterations, sha256.Size); err == nil {
 		a.credKey = [32]byte(key)
 	}
 	key, err := loadOrCreateSessionKey(strings.TrimSuffix(path, ".json") + ".key")
@@ -277,6 +303,10 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 			a.logout(w, r, id, session)
 			return
 		}
+		if r.URL.Path == "/account" {
+			a.account(w, r, session)
+			return
+		}
 		if r.URL.Path == "/api/session" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			w.Header().Set("Cache-Control", "no-store")
 			writeRuleJSON(w, http.StatusOK, map[string]string{"csrf": session.csrf})
@@ -306,14 +336,26 @@ func (a *adminAuth) showLogin(w http.ResponseWriter, status int, message string)
 	renderAccessForm(w, status, csrf, message, false)
 }
 
+// accessView 是 login.html 模板的数据：登录、退出确认、账号设置三种页面共用。
+type accessView struct {
+	CSRF     string
+	Message  string
+	Logout   bool
+	Account  bool
+	Username string
+	Notice   string
+	Editable bool
+}
+
 func renderAccessForm(w http.ResponseWriter, status int, csrf, message string, logout bool) {
+	renderAccessView(w, status, accessView{CSRF: csrf, Message: message, Logout: logout})
+}
+
+func renderAccessView(w http.ResponseWriter, status int, view accessView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = loginPage.Execute(w, struct {
-		CSRF    string
-		Message string
-		Logout  bool
-	}{csrf, message, logout})
+	_ = loginPage.Execute(w, view)
 }
 
 func (a *adminAuth) login(w http.ResponseWriter, r *http.Request) {
@@ -344,8 +386,9 @@ func (a *adminAuth) login(w http.ResponseWriter, r *http.Request) {
 		a.showLogin(w, http.StatusUnauthorized, "账号或密码错误。")
 		return
 	}
-	derived, err := pbkdf2.Key(sha256.New, password, a.salt[:], adminPasswordIterations, sha256.Size)
-	if err != nil || (subtle.ConstantTimeCompare(username[:], a.usernameHash[:])&subtle.ConstantTimeCompare(derived, a.passwordHash[:])) != 1 {
+	wantUser, wantHash, salt := a.credentials()
+	derived, err := pbkdf2.Key(sha256.New, password, salt[:], adminPasswordIterations, sha256.Size)
+	if err != nil || (subtle.ConstantTimeCompare(username[:], wantUser[:])&subtle.ConstantTimeCompare(derived, wantHash[:])) != 1 {
 		a.showLogin(w, http.StatusUnauthorized, "账号或密码错误。")
 		return
 	}

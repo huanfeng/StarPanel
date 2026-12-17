@@ -247,11 +247,7 @@ func runWeb(ctx context.Context, args []string) error {
 		}
 		*publicURL = "https://" + u.Host
 	}
-	password, err := environmentSecret("EASYPANEL_ADMIN_PASSWORD")
-	if err != nil {
-		return err
-	}
-	auth, err := newAdminAuth(os.Getenv("EASYPANEL_ADMIN_USER"), password, *cert != "" || *publicURL != "")
+	auth, password, err := loadAdminAuth(*rulesFile+".admin.json", *cert != "" || *publicURL != "")
 	if err != nil {
 		return err
 	}

@@ -13,7 +13,7 @@ $env:EASYPANEL_ADMIN_PASSWORD = Read-Host -MaskInput 'EasyPanel 管理密码'
 .\EasyPanel.exe web
 ```
 
-长期部署时，可设置 `EASYPANEL_ADMIN_PASSWORD_FILE` 指向受系统权限保护的密码文件。账号和密码由服务启动环境提供，变更后重启服务。协调服务和验证探针沿用 `NAT_TRAVERSE_KEY` 等已有配置。
+长期部署时，可设置 `EASYPANEL_ADMIN_PASSWORD_FILE` 指向受系统权限保护的密码文件。启动环境提供的是**初始**账号和密码（密码至少 6 个字符）。登录后可在侧边栏「账号设置」中直接修改账号和密码，立即生效、无需重启；修改结果以加盐哈希保存在规则文件旁的 `rules.json.admin.json`，此后优先于环境变量。忘记密码时删除该文件并重启，即恢复为初始账号和密码（Docker 部署：`docker run --rm -v easypanel_easypanel_data:/data busybox rm /data/rules.json.admin.json` 后 `docker compose restart`）。协调服务和验证探针沿用 `NAT_TRAVERSE_KEY` 等已有配置。
 
 ## Linux Docker 部署
 
@@ -316,4 +316,4 @@ scripts/deploy.sh -n     # 演练：只上传，不重启
 
 远端目录需已有 `compose.yaml`、`.env`、`.secrets/` 与用于覆盖监听地址的 `compose.override.yaml`；脚本只替换二进制和 `deploy/Dockerfile.prebuilt`，不会改动这些本地配置和数据卷。
 
-测试时可用 `scripts/login.sh [页面]` 快速登录：它显示账号，把密码放进剪贴板（不会打印），并打开管理页面；登录页勾选「保持登录」后，一段时间内无需重复输入。
+测试时可用 `scripts/login.sh [页面]` 快速登录：它显示账号，把密码放进剪贴板（不会打印），并打开管理页面（取的是 `.secrets` 里的初始账号密码，在网页改过后以你设置的为准）；登录页勾选「保持登录」后，一段时间内无需重复输入。

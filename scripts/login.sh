@@ -14,6 +14,6 @@ ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && tr -d '\r\n' < .secrets/admin_password" 
 
 url="https://${listen}/${1:-}"
 echo "账号：$user"
-echo "密码：已复制到剪贴板（直接粘贴即可）"
+echo "密码：已复制到剪贴板（直接粘贴即可；这是 .secrets 里的初始密码，若已在网页“账号设置”中修改，请用你设置的）"
 echo "地址：$url（自签名证书，首次访问选“继续访问”；登录页勾选“保持登录”后一段时间内无需再输）"
 start "" "$url" 2>/dev/null || open "$url" 2>/dev/null || xdg-open "$url" 2>/dev/null || true

@@ -101,6 +101,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .nav-icon.diagnostic::after { content: ""; position: absolute; width: 1.5px; height: 8px; left: 10px; top: 0; background: currentColor; transform: rotate(45deg); transform-origin: top; }
 .sidebar-foot { margin: auto 4px 0; padding: 14px 5px 2px; border-top: 1px solid #34425b; color: #aebed5; font-size: 12px; text-decoration: none; }
 .sidebar-foot:hover { color: #fff; text-decoration: underline; }
+.sidebar-account + .sidebar-foot { margin-top: 0; padding-top: 6px; border-top: 0; }
 .topbar {
   display: flex;
   justify-content: space-between;
