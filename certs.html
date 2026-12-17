@@ -10,19 +10,44 @@
   <script src="/ui.js"></script>
   <script src="/certs.js" defer></script>
 </head>
-<body>
+<body data-feature="acme">
   <div class="console-shell">
     <!--#sidebar-->
     <div class="console-main">
       <header class="topbar">
         <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><span>Web 服务</span><span aria-hidden="true">/</span><strong>证书</strong></div>
         <p class="topbar-desc">通过 ACME 自动签发和续期 HTTPS 证书。反向代理会自动使用与域名匹配的证书。</p>
+        <section class="feature-bar" data-feature-bar="acme" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>ACME 自动证书</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="ACME 自动证书功能开关" disabled></button></section>
       </header>
       <main class="content ddns-console">
-        <section class="acme-block" data-feature-section="acme" aria-label="ACME 自动证书">
-          <section class="feature-bar" data-feature-bar="acme" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>ACME 自动证书</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="ACME 自动证书功能开关" disabled></button></section>
-          <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>ACME 自动证书当前已关闭</h3><p>此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
-          <p id="acme-notice" class="notice" role="status"></p>
+        <header class="page-head has-tabs">
+          <div class="page-tabs" role="tablist" aria-label="证书" data-tabs>
+            <button type="button" role="tab" data-tab="certs">证书列表</button>
+            <button type="button" role="tab" data-tab="settings">设置</button>
+          </div>
+        </header>
+          <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>ACME 自动证书当前已关闭</h3><p>打开后即可配置和使用，已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
+        <div class="tab-panel" data-tab-panel="certs">
+
+          <section class="panel" aria-labelledby="acme-list-title">
+            <header class="panel-heading">
+              <div class="panel-title"><h2 id="acme-list-title">自动证书</h2><span id="acme-count" hidden></span></div>
+              <div class="acme-certs-actions">
+                <button id="acme-open-logs" type="button">运行日志</button>
+                <button id="acme-new-cert" class="primary" type="button" disabled>添加证书</button>
+              </div>
+            </header>
+            <div class="ddns-list" id="acme-list"></div>
+            <div class="empty" id="acme-empty">
+              <span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+              <h3 id="acme-empty-title">正在加载证书</h3>
+              <p id="acme-empty-description"></p>
+              <button id="acme-empty-action" class="primary" type="button" hidden>添加证书</button>
+            </div>
+            <footer class="panel-footer" id="acme-footer" hidden><span id="acme-summary"></span><span id="acme-last-sync"></span></footer>
+          </section>
+        </div>
+        <div class="tab-panel" data-tab-panel="settings" hidden>
 
           <section class="panel" aria-labelledby="acme-settings-title">
             <header class="panel-heading">
@@ -78,25 +103,7 @@
               </div>
             </form>
           </section>
-
-          <section class="panel" aria-labelledby="acme-list-title">
-            <header class="panel-heading">
-              <div class="panel-title"><h2 id="acme-list-title">自动证书</h2><span id="acme-count" hidden></span></div>
-              <div class="acme-certs-actions">
-                <button id="acme-open-logs" type="button">运行日志</button>
-                <button id="acme-new-cert" class="primary" type="button" disabled>添加证书</button>
-              </div>
-            </header>
-            <div class="ddns-list" id="acme-list"></div>
-            <div class="empty" id="acme-empty">
-              <span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-              <h3 id="acme-empty-title">正在加载证书</h3>
-              <p id="acme-empty-description"></p>
-              <button id="acme-empty-action" class="primary" type="button" hidden>添加证书</button>
-            </div>
-            <footer class="panel-footer" id="acme-footer" hidden><span id="acme-summary"></span><span id="acme-last-sync"></span></footer>
-          </section>
-        </section>
+        </div>
       </main>
     </div>
   </div>

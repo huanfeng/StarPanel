@@ -670,7 +670,7 @@
   // 页面 <body data-feature="rules|ddns|proxy">：整页关闭时设置 html[data-feature-off]；
   // <section data-feature-section="acme"> 区块关闭时设置 section[data-feature-off]。
   // 暴露 EasyUI.featureOff / EasyUI.isFeatureOff(name) / EasyUI.ready 供页面脚本停止轮询。
-  const FEATURE_LINKS = { "/traversal": "rules", "/forward": "rules", "/ddns": "ddns", "/proxy": "proxy" };
+  const FEATURE_LINKS = { "/traversal": "rules", "/forward": "rules", "/ddns": "ddns", "/proxy": "proxy", "/certs": "acme" };
   const CACHE_KEY = "easypanel.features";
   const root = document.documentElement;
   let pageFeature = FEATURE_LINKS[location.pathname.replace(/\/+$/, "") || "/"] || "";
@@ -752,7 +752,9 @@
   function adoptBar(host, name, placeBar) {
     let bar = featureBars.get(name);
     if (bar) return bar;
-    bar = host.querySelector(`:scope > .feature-bar[data-feature-bar="${name}"]`);
+    // 页面级开关放在顶栏里；区块级开关仍在区块内。
+    bar = host.querySelector(`:scope > .feature-bar[data-feature-bar="${name}"]`) ||
+      document.querySelector(`.topbar .feature-bar[data-feature-bar="${name}"]`);
     if (!bar) {
       bar = buildFeatureBar(name);
       placeBar(bar);
@@ -793,13 +795,14 @@
       mark.innerHTML = "<i></i><i></i><i></i>";
       const heading = document.createElement("h3");
       const text = document.createElement("p");
-      text.textContent = "此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。";
+      text.textContent = "打开后即可配置和使用，已有配置会保留。";
       const open = document.createElement("button");
       open.type = "button";
       open.className = "primary";
       open.textContent = "打开";
       empty.append(mark, heading, text, open);
-      bar.after(empty);
+      if (bar.parentElement === host) bar.after(empty);
+      else host.prepend(empty);
     }
     if (empty) {
       const heading = empty.querySelector("h3");
@@ -834,11 +837,10 @@
     const bar = featureBars.get(name);
     if (featureBusy.has(name) || !bar) return;
     featureBusy.add(name);
-    const { error, sw } = bar.parts;
-    const extra = bar.nextElementSibling?.classList.contains("feature-off-state") ? bar.nextElementSibling.querySelector("button") : null;
+    const { sw } = bar.parts;
+    const extra = document.querySelector("main.content > .feature-off-state button, [data-feature-section] > .feature-off-state button");
     sw.disabled = true;
     if (extra) extra.disabled = true;
-    error.hidden = true;
     try {
       let response;
       try {
@@ -864,8 +866,7 @@
       }
       location.reload();
     } catch (failure) {
-      error.textContent = failure.message || "切换失败，请重试。";
-      error.hidden = false;
+      toast(failure.message || "切换失败，请重试。", { type: "error" });
       sw.disabled = false;
       if (extra) extra.disabled = false;
       featureBusy.delete(name);
@@ -915,11 +916,53 @@
 
   window.EasyUI = Object.freeze({
     confirm: confirmDialog,
+    toast,
     ready: featuresReady,
     get featureOff() { return isFeatureOff(pageFeature); },
     isFeatureOff,
     markFeatureOff,
   });
+
+  // ---------------------------------------------------------------- Toast 提示
+  // 所有操作结果统一用浮在页面右上角的 toast 提示，不往页面里插入元素，避免布局抖动。
+  // EasyUI.toast(message, { type: "success" | "error" | "info", duration })
+  let toastStack = null;
+  function toast(message, options = {}) {
+    if (!message) return;
+    const type = options.type || "success";
+    if (!toastStack) {
+      toastStack = document.createElement("div");
+      toastStack.className = "toast-stack";
+      document.body.append(toastStack);
+    }
+    // 同一条消息正在显示时只刷新计时，不重复堆叠。
+    for (const existing of toastStack.children) {
+      if (existing.dataset.message === message && existing.dataset.type === type) {
+        existing.restart();
+        return;
+      }
+    }
+    const item = document.createElement("div");
+    item.className = "toast";
+    item.dataset.type = type;
+    item.dataset.message = message;
+    item.setAttribute("role", type === "error" ? "alert" : "status");
+    item.textContent = message;
+    let timer = 0;
+    const close = () => {
+      clearTimeout(timer);
+      item.classList.add("is-leaving");
+      setTimeout(() => item.remove(), 180);
+    };
+    item.restart = () => {
+      clearTimeout(timer);
+      timer = setTimeout(close, options.duration ?? (type === "error" ? 6000 : 3000));
+    };
+    item.addEventListener("click", close);
+    toastStack.append(item);
+    while (toastStack.children.length > 4) toastStack.firstElementChild.remove();
+    item.restart();
+  }
 
   // ---------------------------------------------------------------- 页内标签页
   // 结构：<div data-tabs><button data-tab="a">…</div> 与同级的 <div data-tab-panel="a">。

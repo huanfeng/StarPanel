@@ -34,8 +34,8 @@ type featureInfo struct {
 
 var featureOrder = []featureInfo{
 	{Name: featureRules, Label: "穿透与转发", Default: true}, // 沿用升级前的行为
-	{Name: featureDDNS, Label: "DDNS"},
-	{Name: featureProxy, Label: "Web 反代"},
+	{Name: featureDDNS, Label: "动态域名"},
+	{Name: featureProxy, Label: "反向代理"},
 	{Name: featureACME, Label: "ACME 自动证书"},
 }
 

@@ -17,73 +17,80 @@
       <header class="topbar">
         <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><span>Web 服务</span><span aria-hidden="true">/</span><strong>反向代理</strong></div>
         <p class="topbar-desc">按域名与路径把 HTTP/HTTPS 请求转发到内网服务，可配置证书、访问控制与请求头改写。</p>
+        <section class="feature-bar" data-feature-bar="proxy" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>反向代理</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="反向代理功能开关" disabled></button></section>
         <p class="live-pill" id="connection-status" role="status">正在连接</p>
       </header>
       <main class="content ddns-console">
-        <header class="page-head">
-          <button id="new-site" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加站点</button>
-        </header>
-        <section class="feature-bar" data-feature-bar="proxy" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>Web 反代</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="Web 反代功能开关" disabled></button></section>
-        <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>Web 反代当前已关闭</h3><p>此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
-        <p id="notice" class="notice" role="status"></p>
-
-        <section class="panel" aria-labelledby="settings-title">
-          <header class="panel-heading">
-            <div class="panel-title"><h2 id="settings-title">全局设置</h2></div>
-          </header>
-          <form class="proxy-settings" id="settings-form" novalidate>
-            <div class="proxy-settings-grid">
-              <div class="field">
-                <label for="http_listen">HTTP 监听地址</label>
-                <input id="http_listen" name="http_listen" autocomplete="off" spellcheck="false" placeholder="0.0.0.0:80" aria-describedby="listen-help">
-              </div>
-              <div class="field">
-                <label for="https_listen">HTTPS 监听地址</label>
-                <input id="https_listen" name="https_listen" autocomplete="off" spellcheck="false" placeholder="0.0.0.0:443" aria-describedby="listen-help">
-              </div>
-              <p class="help editor-full" id="listen-help">留空则不监听该协议。</p>
-              <div class="field editor-full">
-                <label class="check"><input type="checkbox" name="listen_ipv6">同时监听 IPv6</label>
-                <p class="help">开启后额外监听 [::] 同端口。</p>
-              </div>
-              <div class="field editor-full">
-                <label class="check"><input type="checkbox" name="redirect_http_to_https">将 HTTP 请求跳转到 HTTPS</label>
-              </div>
-              <div class="field">
-                <label for="default_cert_file">默认证书文件</label>
-                <input id="default_cert_file" name="default_cert_file" autocomplete="off" spellcheck="false" placeholder="例如 /certs/fullchain.pem">
-              </div>
-              <div class="field">
-                <label for="default_key_file">默认私钥文件</label>
-                <input id="default_key_file" name="default_key_file" autocomplete="off" spellcheck="false" placeholder="例如 /certs/privkey.pem">
-              </div>
-            </div>
-            <p class="help">站点未单独配置证书时使用默认证书。修改后需点击保存才会生效。</p>
-            <div class="proxy-settings-actions">
-              <button id="save-settings" class="primary" type="submit" disabled>保存设置</button>
-              <button id="reload-proxy" type="button" disabled>重试监听 / 重载证书</button>
-              <span id="settings-error" class="error-text" role="alert"></span>
-            </div>
-            <p class="proxy-sub">监听状态</p>
-            <ul class="proxy-listeners" id="listeners"></ul>
-          </form>
-        </section>
-
-        <section class="panel" aria-labelledby="list-title">
-          <header class="panel-heading">
-            <div class="panel-title"><h2 id="list-title">反代站点</h2><span id="site-count" hidden></span></div>
-            <button id="open-logs" type="button">运行日志</button>
-          </header>
-          <div class="ddns-list" id="site-list"></div>
-          <div class="empty" id="empty-sites">
-            <span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-            <h3 id="empty-title">正在加载站点</h3>
-            <p id="empty-description"></p>
-            <button id="empty-action" class="primary" type="button" hidden>添加站点</button>
+        <header class="page-head has-tabs">
+          <div class="page-tabs" role="tablist" aria-label="反向代理" data-tabs>
+            <button type="button" role="tab" data-tab="sites">站点列表</button>
+            <button type="button" role="tab" data-tab="settings">设置</button>
           </div>
-          <footer class="panel-footer" id="list-footer" hidden><span id="list-summary"></span><span id="last-sync"></span></footer>
-        </section>
-        <noscript><p class="notice error-text">Web 反代管理需要启用浏览器的 JavaScript。</p></noscript>
+        </header>
+        <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>反向代理当前已关闭</h3><p>打开后即可配置和使用，已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
+        <div class="tab-panel" data-tab-panel="sites">
+
+          <section class="panel" aria-labelledby="list-title">
+            <header class="panel-heading">
+              <div class="panel-title"><h2 id="list-title">反代站点</h2><span id="site-count" hidden></span></div>
+              <button id="open-logs" type="button">运行日志</button>
+              <button id="new-site" class="primary" type="button" disabled><span aria-hidden="true">+</span> 添加站点</button>
+            </header>
+            <div class="ddns-list" id="site-list"></div>
+            <div class="empty" id="empty-sites">
+              <span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+              <h3 id="empty-title">正在加载站点</h3>
+              <p id="empty-description"></p>
+              <button id="empty-action" class="primary" type="button" hidden>添加站点</button>
+            </div>
+            <footer class="panel-footer" id="list-footer" hidden><span id="list-summary"></span><span id="last-sync"></span></footer>
+          </section>
+        </div>
+        <div class="tab-panel" data-tab-panel="settings" hidden>
+
+          <section class="panel" aria-labelledby="settings-title">
+            <header class="panel-heading">
+              <div class="panel-title"><h2 id="settings-title">全局设置</h2></div>
+            </header>
+            <form class="proxy-settings" id="settings-form" novalidate>
+              <div class="proxy-settings-grid">
+                <div class="field">
+                  <label for="http_listen">HTTP 监听地址</label>
+                  <input id="http_listen" name="http_listen" autocomplete="off" spellcheck="false" placeholder="0.0.0.0:80" aria-describedby="listen-help">
+                </div>
+                <div class="field">
+                  <label for="https_listen">HTTPS 监听地址</label>
+                  <input id="https_listen" name="https_listen" autocomplete="off" spellcheck="false" placeholder="0.0.0.0:443" aria-describedby="listen-help">
+                </div>
+                <p class="help editor-full" id="listen-help">留空则不监听该协议。</p>
+                <div class="field editor-full">
+                  <label class="check"><input type="checkbox" name="listen_ipv6">同时监听 IPv6</label>
+                  <p class="help">开启后额外监听 [::] 同端口。</p>
+                </div>
+                <div class="field editor-full">
+                  <label class="check"><input type="checkbox" name="redirect_http_to_https">将 HTTP 请求跳转到 HTTPS</label>
+                </div>
+                <div class="field">
+                  <label for="default_cert_file">默认证书文件</label>
+                  <input id="default_cert_file" name="default_cert_file" autocomplete="off" spellcheck="false" placeholder="例如 /certs/fullchain.pem">
+                </div>
+                <div class="field">
+                  <label for="default_key_file">默认私钥文件</label>
+                  <input id="default_key_file" name="default_key_file" autocomplete="off" spellcheck="false" placeholder="例如 /certs/privkey.pem">
+                </div>
+              </div>
+              <p class="help">站点未单独配置证书时使用默认证书。修改后需点击保存才会生效。</p>
+              <div class="proxy-settings-actions">
+                <button id="save-settings" class="primary" type="submit" disabled>保存设置</button>
+                <button id="reload-proxy" type="button" disabled>重试监听 / 重载证书</button>
+                <span id="settings-error" class="error-text" role="alert"></span>
+              </div>
+              <p class="proxy-sub">监听状态</p>
+              <ul class="proxy-listeners" id="listeners"></ul>
+            </form>
+          </section>
+        </div>
+        <noscript><p class="notice error-text">反向代理管理需要启用浏览器的 JavaScript。</p></noscript>
       </main>
     </div>
   </div>
@@ -172,7 +179,7 @@
   <dialog class="drawer" id="log-dialog" aria-labelledby="log-title">
     <div class="drawer-frame">
       <header class="drawer-head">
-        <div><p class="drawer-context">Web 反代</p><h2 id="log-title" tabindex="-1">运行日志</h2></div>
+        <div><p class="drawer-context">反向代理</p><h2 id="log-title" tabindex="-1">运行日志</h2></div>
         <button id="close-logs" class="icon-button" type="button" aria-label="关闭日志">×</button>
       </header>
       <div class="drawer-body">

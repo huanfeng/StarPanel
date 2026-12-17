@@ -4,10 +4,9 @@
 (() => {
   const byID = (id) => document.getElementById(id);
   const featureList = byID("feature-list");
-  const featuresError = byID("features-error");
   const accountForm = byID("account-form");
   const accountSave = byID("account-save");
-  const accountStatus = byID("account-status");
+  const toast = (message, isError = false) => window.EasyUI?.toast(message, { type: isError ? "error" : "success" });
 
   // 功能说明：接口只给名称，这里补一句“开了能做什么”。
   const featureHints = {
@@ -65,15 +64,13 @@
       const data = await readJSON(await fetch("/api/features", { headers: { Accept: "application/json" }, cache: "no-store" }), "无法读取功能列表。");
       featuresCsrf = data.csrf || "";
       renderFeatures(Array.isArray(data.features) ? data.features : []);
-      featuresError.textContent = "";
     } catch (failure) {
-      featuresError.textContent = failure.message || "无法读取功能列表。";
+      toast(failure.message || "无法读取功能列表。", true);
     }
   }
 
   async function toggle(feature, sw) {
     sw.disabled = true;
-    featuresError.textContent = "";
     try {
       await readJSON(await fetch(`/api/features/${encodeURIComponent(feature.name)}`, {
         method: "PUT",
@@ -88,7 +85,7 @@
       }
       location.reload();
     } catch (failure) {
-      featuresError.textContent = failure.message || "切换失败，请重试。";
+      toast(failure.message || "切换失败，请重试。", true);
       sw.disabled = false;
     }
   }
@@ -100,8 +97,7 @@
   const field = (name) => accountForm.elements.namedItem(name);
 
   function setStatus(message, isError = false) {
-    accountStatus.textContent = message;
-    accountStatus.classList.toggle("is-error", isError);
+    toast(message, isError);
   }
 
   async function loadAccount() {
@@ -121,7 +117,6 @@
     }
   }
 
-  accountForm.addEventListener("input", () => setStatus(""));
   accountForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const username = field("username").value.trim();
@@ -132,7 +127,6 @@
     if (newPassword && [...newPassword].length < 6) return setStatus("新密码至少 6 个字符。", true);
     if (!newPassword && username === savedUsername) return setStatus("账号和密码都没有变化。", true);
     accountSave.disabled = true;
-    setStatus("正在保存…");
     try {
       const data = await readJSON(await fetch("/api/account", {
         method: "PUT",

@@ -5,12 +5,10 @@ const list = byID("site-list");
 const editor = byID("site-editor");
 const form = byID("site-form");
 const settingsForm = byID("settings-form");
-const notice = byID("notice");
 const connection = byID("connection-status");
 const logDialog = byID("log-dialog");
 const cards = new Map();
 const active = new Set();
-let noticeTimer = 0;
 
 const POLL_MS = 3000;
 const listenerStates = { listening: "监听中", error: "异常" };
@@ -64,11 +62,9 @@ function whenChanged(node, value, render) {
   }
 }
 
+// 操作结果统一用 toast（ui.js）提示，不在页面里插入提示元素。
 function setNotice(message, isError = false) {
-  clearTimeout(noticeTimer);
-  notice.classList.toggle("error-text", isError);
-  setText(notice, message);
-  if (message && !isError) noticeTimer = setTimeout(() => setText(notice, ""), 5000);
+  if (message) window.EasyUI?.toast(message, { type: isError ? "error" : "success" });
 }
 
 function setConnection(failed) {

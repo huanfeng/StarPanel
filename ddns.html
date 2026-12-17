@@ -17,18 +17,15 @@
       <header class="topbar">
         <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>动态域名</strong></div>
         <p class="topbar-desc">定时获取本机公网 IP，并更新到 Cloudflare 或通过 Webhook 通知其它服务。</p>
+        <section class="feature-bar" data-feature-bar="ddns" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>动态域名</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="动态域名功能开关" disabled></button></section>
         <p class="live-pill" id="connection-status" role="status">正在连接</p>
       </header>
       <main class="content ddns-console">
-        <header class="page-head">
-          <button id="new-task" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加任务</button>
-        </header>
-        <section class="feature-bar" data-feature-bar="ddns" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>DDNS</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="DDNS功能开关" disabled></button></section>
-        <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>DDNS当前已关闭</h3><p>此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
-        <p id="notice" class="notice" role="status"></p>
+        <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>动态域名当前已关闭</h3><p>打开后即可配置和使用，已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
         <section class="panel" aria-labelledby="list-title">
           <header class="panel-heading">
             <div class="panel-title"><h2 id="list-title">DDNS 任务</h2><span id="task-count" hidden></span></div>
+            <button id="new-task" class="primary" type="button" disabled><span aria-hidden="true">+</span> 添加任务</button>
           </header>
           <div class="ddns-list" id="task-list"></div>
           <div class="empty" id="empty-tasks">

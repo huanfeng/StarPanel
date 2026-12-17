@@ -17,36 +17,14 @@
       <header class="topbar">
         <div class="breadcrumbs"><span>控制台</span><span aria-hidden="true">/</span><strong>端口转发</strong></div>
         <p class="topbar-desc">把本机监听的 TCP/UDP 端口转发到内网目标，查看监听与转发状态。</p>
+        <section class="feature-bar" data-feature-bar="rules" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>穿透与转发</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="穿透与转发功能开关" disabled></button></section>
         <p class="live-pill" id="connection-status" role="status">正在连接</p>
       </header>
       <main class="content rules-console">
-        <header class="page-head">
-          <button id="new-rule" class="primary add-rule" type="button" disabled><span aria-hidden="true">+</span> 添加转发规则</button>
-        </header>
-        <section class="feature-bar" data-feature-bar="rules" data-state="pending" aria-label="功能开关"><div class="feature-bar-copy"><strong>穿透与转发</strong><span class="feature-bar-state"></span></div><p class="feature-bar-error" role="alert" hidden></p><button type="button" class="feature-switch" role="switch" aria-checked="false" aria-label="穿透与转发功能开关" disabled></button></section>
-        <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>穿透与转发当前已关闭</h3><p>此功能当前已关闭，不占用任何资源。打开上方开关后即可配置和使用；已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
-        <div class="summary-grid" role="group" aria-label="转发规则状态总览">
-          <button class="metric panel" data-overview="all" type="button" aria-pressed="true" disabled>
-            <span class="metric-label"><span class="metric-icon metric-rules" aria-hidden="true"></span>全部规则</span>
-            <strong id="total-count">—</strong><small>端口转发规则</small>
-          </button>
-          <button class="metric panel" data-overview="enabled" type="button" aria-pressed="false" disabled>
-            <span class="metric-label"><span class="metric-icon metric-active" aria-hidden="true"></span>已启用</span>
-            <strong id="enabled-count">—</strong><small>正在监测的规则</small>
-          </button>
-          <button class="metric panel" data-overview="local" type="button" aria-pressed="false" disabled>
-            <span class="metric-label"><span class="metric-icon metric-public" aria-hidden="true"></span>监听正常</span>
-            <strong id="live-count">—</strong><small>本地监听与转发正常</small>
-          </button>
-          <button class="metric panel" data-overview="error" type="button" aria-pressed="false" disabled>
-            <span class="metric-label"><span class="metric-icon metric-error" aria-hidden="true"></span>需要关注</span>
-            <strong id="error-count">—</strong><small>规则当前异常</small>
-          </button>
-        </div>
-        <p id="notice" class="notice" role="status"></p>
+        <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>穿透与转发当前已关闭</h3><p>打开后即可配置和使用，已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
         <section class="panel rule-panel" aria-labelledby="list-title">
           <header class="panel-heading">
-            <div class="panel-title"><h2 id="list-title">规则列表</h2><span id="filtered-count" hidden></span></div>
+            <div class="panel-title"><h2 id="list-title">转发规则</h2><span id="filtered-count" hidden></span></div>
             <div class="toolbar">
               <label class="search-wrap"><span class="sr-only">搜索规则</span><input id="rule-search" type="search" placeholder="搜索名称或地址" autocomplete="off" disabled></label>
               <label><span class="sr-only">筛选状态</span>
@@ -58,6 +36,7 @@
                 </select>
               </label>
             </div>
+            <button id="new-rule" class="primary" type="button" disabled><span aria-hidden="true">+</span> 添加转发规则</button>
           </header>
           <table class="rule-table" aria-label="端口转发规则">
             <thead><tr><th scope="col">规则名称</th><th scope="col">状态</th><th scope="col">本地监听 / 目标</th><th scope="col">最近检测</th><th scope="col">操作</th></tr></thead>
@@ -114,7 +93,6 @@
           <p class="help log-status" id="log-status" role="status"></p>
           <ol class="rule-log-list" id="detail-history"></ol>
         </section>
-        <p id="detail-notice" class="notice" role="status"></p>
       </div>
       <footer class="drawer-footer detail-actions">
         <button id="delete-rule" class="danger" type="button">删除</button>

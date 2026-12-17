@@ -82,12 +82,11 @@ async function request(path, { method = "GET", body, timeout = 8000, csrf = "" }
  * 区块关闭（功能开关或 API 返回 disabled:true）时不发起任何 /api/acme 请求。
  * ===================================================================== */
 
-const acmeSection = document.querySelector('[data-feature-section="acme"]');
+const acmeSection = document.querySelector("main.content"); // 证书页整页即 acme 功能
 const acmeForm = byID("acme-settings-form");
 const acmeList = byID("acme-list");
 const acmeEditor = byID("acme-cert-editor");
 const acmeCertForm = byID("acme-cert-form");
-const acmeNotice = byID("acme-notice");
 const acmeCards = new Map();
 const acmeActive = new Set();
 const acmeStates = { pending: "待签发", issuing: "签发中", valid: "有效", error: "失败" };
@@ -105,18 +104,15 @@ let acmeLastSync = "";
 let acmeOffline = false;
 let acmeDirty = false;
 let acmeSaving = false;
-let acmeNoticeTimer = 0;
 let acmeEditingID = null;
 let acmeEditingCert = null;
 let acmeEditorSaving = false;
 let acmeEditorTrigger = null;
 let acmeStopped = false;
 
+// 操作结果统一用 toast（ui.js）提示，不在页面里插入提示元素。
 function acmeSetNotice(message, isError = false) {
-  clearTimeout(acmeNoticeTimer);
-  acmeNotice.classList.toggle("error-text", isError);
-  setText(acmeNotice, message);
-  if (message && !isError) acmeNoticeTimer = setTimeout(() => setText(acmeNotice, ""), 5000);
+  if (message) window.EasyUI?.toast(message, { type: isError ? "error" : "success" });
 }
 
 function acmeRequest(path, options = {}) {

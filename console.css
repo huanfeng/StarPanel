@@ -683,7 +683,7 @@ dialog.ui-confirm p { margin: 0 0 16px; color: var(--muted); overflow-wrap: anyw
 .feature-bar { min-height: 52px; }
 :is(html[data-on~="rules"] [data-feature-bar="rules"], html[data-on~="ddns"] [data-feature-bar="ddns"], html[data-on~="proxy"] [data-feature-bar="proxy"], html[data-on~="acme"] [data-feature-bar="acme"]) .feature-bar-state::before { content: "已开启"; }
 :is(html[data-off~="rules"] [data-feature-bar="rules"], html[data-off~="ddns"] [data-feature-bar="ddns"], html[data-off~="proxy"] [data-feature-bar="proxy"], html[data-off~="acme"] [data-feature-bar="acme"]) .feature-bar-state { color: var(--muted); }
-:is(html[data-off~="rules"] [data-feature-bar="rules"], html[data-off~="ddns"] [data-feature-bar="ddns"], html[data-off~="proxy"] [data-feature-bar="proxy"], html[data-off~="acme"] [data-feature-bar="acme"]) .feature-bar-state::before { content: "已关闭 · 不占用资源"; }
+:is(html[data-off~="rules"] [data-feature-bar="rules"], html[data-off~="ddns"] [data-feature-bar="ddns"], html[data-off~="proxy"] [data-feature-bar="proxy"], html[data-off~="acme"] [data-feature-bar="acme"]) .feature-bar-state::before { content: "已关闭"; }
 :is(html[data-on~="rules"] [data-feature-bar="rules"], html[data-on~="ddns"] [data-feature-bar="ddns"], html[data-on~="proxy"] [data-feature-bar="proxy"], html[data-on~="acme"] [data-feature-bar="acme"]) .feature-switch { background: var(--accent); }
 :is(html[data-on~="rules"] [data-feature-bar="rules"], html[data-on~="ddns"] [data-feature-bar="ddns"], html[data-on~="proxy"] [data-feature-bar="proxy"], html[data-on~="acme"] [data-feature-bar="acme"]) .feature-switch::after { left: 22px; }
 .feature-bar-error { order: 3; flex: 1 0 100%; margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--error-bg); color: var(--error); font-size: 13px; overflow-wrap: anywhere; }
@@ -872,3 +872,27 @@ html[data-feature-off] .live-pill { display: none; }
 .settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .settings-status { font-size: 13px; color: var(--good); }
 .settings-status.is-error { color: var(--error); }
+
+/* ---------- 列表态布局：功能开关在顶栏，添加按钮在列表标题栏 ---------- */
+.topbar .feature-bar { flex: none; flex-wrap: nowrap; gap: 8px; min-height: 0; margin: 0; padding: 0; border: 0; background: none; }
+.topbar .feature-bar-copy strong { font-size: 13px; font-weight: 550; color: var(--muted); }
+.topbar .feature-bar-state, .topbar .feature-bar-error { display: none; }
+.topbar .feature-switch { width: 38px; min-height: 22px; }
+.topbar .feature-switch::after { top: 3px; left: 3px; width: 16px; height: 16px; }
+.topbar .feature-switch[aria-checked="true"]::after,
+:is(html[data-on~="rules"] [data-feature-bar="rules"], html[data-on~="ddns"] [data-feature-bar="ddns"], html[data-on~="proxy"] [data-feature-bar="proxy"], html[data-on~="acme"] [data-feature-bar="acme"]).feature-bar .feature-switch::after { left: 19px; }
+.panel-heading > .primary { flex: none; }
+.panel-heading .toolbar + .primary { margin-left: 0; }
+.panel-heading > .panel-title { margin-right: auto; }
+
+/* ---------- Toast：浮在右上角，不占布局 ---------- */
+.toast-stack { position: fixed; z-index: 1000; bottom: 20px; right: 20px; display: grid; justify-items: end; gap: 8px; width: min(380px, calc(100vw - 32px)); pointer-events: none; }
+.toast { pointer-events: auto; max-width: 100%; padding: 10px 14px 10px 34px; position: relative; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: 0 8px 24px #0f1b3326; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; cursor: pointer; animation: toast-in .18s ease-out; }
+.toast::before { content: ""; position: absolute; left: 13px; top: 15px; width: 9px; height: 9px; border-radius: 50%; background: var(--good); }
+.toast[data-type="error"] { border-color: #f0cbd3; }
+.toast[data-type="error"]::before { background: var(--error); }
+.toast[data-type="info"]::before { background: var(--accent); }
+.toast.is-leaving { opacity: 0; transform: translateY(-4px); transition: opacity .18s, transform .18s; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+@media (max-width: 700px) { .toast-stack { bottom: 12px; right: 16px; } }

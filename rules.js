@@ -4,7 +4,6 @@ const byID = (id) => document.getElementById(id);
 const list = byID("rules-list");
 const editor = byID("rule-editor");
 const form = byID("rule-form");
-const notice = byID("notice");
 const save = byID("save-rule");
 const connection = byID("connection-status");
 const details = byID("rule-details");
@@ -22,7 +21,6 @@ const editorTabs = [...document.querySelectorAll("[data-editor-pane]")];
 const detailTabs = [...document.querySelectorAll("[data-detail-pane]")];
 const rows = new Map();
 const active = new Set();
-const noticeTimers = new WeakMap();
 const labels = {
   disabled: "已停用",
   starting: "正在启动",
@@ -86,12 +84,9 @@ function setText(node, text) {
   if (node.textContent !== text) node.textContent = text;
 }
 
+// 操作结果统一用 toast（ui.js）提示，不在页面里插入提示元素。
 function setNotice(message, isError = false) {
-  const target = details.open ? byID("detail-notice") : notice;
-  clearTimeout(noticeTimers.get(target));
-  target.classList.toggle("error-text", isError);
-  setText(target, message);
-  if (message && !isError) noticeTimers.set(target, setTimeout(() => setText(target, ""), 5000));
+  if (message) window.EasyUI?.toast(message, { type: isError ? "error" : "success" });
 }
 
 function setConnection(failed) {
@@ -276,7 +271,6 @@ function updateList() {
       updateRow(row, entry);
     }
   }
-  for (const [metric, count] of Object.entries(counts)) setText(byID(metric + "-count"), token ? String(count) : "—");
   for (const button of overviewButtons) {
     button.disabled = !token;
     button.setAttribute("aria-pressed", String(button.dataset.overview === state));

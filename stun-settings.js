@@ -7,8 +7,7 @@ const save = byID("stun-save");
 const retry = byID("stun-retry");
 // 嵌在 STUN 穿透页时与规则共用页头的连接状态，这里用一个不挂载的占位元素。
 const connection = byID("stun-connection") ?? document.createElement("p");
-const notice = byID("stun-notice");
-const problem = byID("stun-error");
+const toast = (message, isError = false) => window.EasyUI?.toast(message, { type: isError ? "error" : "success" });
 const timeFormat = new Intl.DateTimeFormat("zh-CN", {dateStyle: "medium", timeStyle: "short"});
 
 const panels = Object.fromEntries(protocols.map((protocol) => [protocol, {
@@ -234,14 +233,11 @@ async function run(button, action) {
   if (pending) return;
   const hadFocus = document.activeElement === button;
   pending = true;
-  notice.textContent = "";
-  problem.textContent = "";
   syncControls();
   try {
     await action();
   } catch (error) {
-    notice.textContent = "";
-    problem.textContent = error.message || "操作失败，请重试。";
+    toast(error.message || "操作失败，请重试。", true);
   } finally {
     pending = false;
     syncControls();
@@ -275,7 +271,7 @@ function validFeedURL(raw) {
 
 function validateURL(protocol, raw) {
   if (validFeedURL(raw)) return true;
-  problem.textContent = `${protocol.toUpperCase()} 列表地址必须使用 HTTPS，且不能包含账号密码或片段。`;
+  toast(`${protocol.toUpperCase()} 列表地址必须使用 HTTPS，且不能包含账号密码或片段。`, true);
   panels[protocol].url.focus();
   return false;
 }
@@ -283,7 +279,7 @@ function validateURL(protocol, raw) {
 function validateServers(protocol, manual) {
   const bad = manual.split(/\r?\n/).findIndex((line) => line.trim() && !parseEndpoint(line.trim()));
   if (bad < 0) return true;
-  problem.textContent = `${protocol.toUpperCase()} 手动服务器第 ${bad + 1} 行需要有效的主机:端口。`;
+  toast(`${protocol.toUpperCase()} 手动服务器第 ${bad + 1} 行需要有效的主机:端口。`, true);
   panels[protocol].textarea.focus();
   return false;
 }
@@ -293,15 +289,13 @@ form.addEventListener("change", syncControls);
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (save.disabled) return;
-  notice.textContent = "";
-  problem.textContent = "";
   const draft = draftConfig();
   for (const protocol of protocols) {
     if (!validateServers(protocol, draft[`${protocol}_manual`]) || !validateURL(protocol, draft[`${protocol}_feed_url`])) return;
   }
   await run(save, async () => {
     updateSnapshot(await request("PUT", "/api/stun", draft), true);
-    notice.textContent = "已保存 STUN 服务器设置。";
+    toast("已保存 STUN 服务器设置。");
   });
 });
 
@@ -320,7 +314,6 @@ for (const protocol of protocols) {
   panel.refresh.addEventListener("click", async () => {
     const url = panel.url.value.trim();
     if (!validateURL(protocol, url)) {
-      notice.textContent = "";
       return;
     }
     await run(panel.refresh, async () => {
@@ -330,20 +323,19 @@ for (const protocol of protocols) {
         updateSnapshot(await request("PUT", "/api/stun", {...config, [configKey]: url}));
         panel.url.value = snapshot[configKey] ?? "";
       }
-      notice.textContent = `正在获取 ${label} STUN 列表…`;
+      toast(`正在获取 ${label} STUN 列表…`);
       try {
         updateSnapshot(await request("POST", `/api/stun/${protocol}/refresh`));
       } catch (error) {
         throw new Error(`${sourceChanged ? "来源地址已保存。" : ""}${error.message}`);
       }
-      notice.textContent = `已获取并保存 ${label} STUN 列表。`;
+      toast(`已获取并保存 ${label} STUN 列表。`);
     });
   });
   panel.add.addEventListener("click", () => {
     if (panel.add.disabled) return;
     panel.active.push(panel.candidates.value);
-    problem.textContent = "";
-    notice.textContent = `已加入 ${label} 启用列表，保存后生效。`;
+    toast(`已加入 ${label} 启用列表，保存后生效。`);
     renderCandidates(protocol);
     renderPriority(protocol);
     if (panel.candidates.disabled) panel.order.lastElementChild.querySelector('button[data-action="remove"]').focus();

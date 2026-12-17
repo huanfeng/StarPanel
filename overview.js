@@ -312,7 +312,7 @@ function renderCard(name, enabled, offHref, view) {
   const body = card.querySelector(".ov-card-body");
   if (!enabled) {
     card.dataset.state = "off";
-    setText(sub, "已关闭 · 不占用资源");
+    setText(sub, "已关闭");
     alert.hidden = true;
     whenChanged(body, "off", (node) => node.replaceChildren(guide("此功能当前已关闭，已有配置会保留。", offHref, "前往开启")));
     return;
