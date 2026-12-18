@@ -215,3 +215,22 @@ func TestAutoListenUsesDefaultRouteAddress(t *testing.T) {
 		return s.Local != "" && strings.HasPrefix(s.Local, "127.0.0.1:") && strings.HasPrefix(s.Network, "自动 / lo-test")
 	})
 }
+
+func TestSelfForwardIsRejected(t *testing.T) {
+	endpoint := netip.MustParseAddrPort("192.168.1.10:18080")
+	if err := selfForward("192.168.1.10:18080", endpoint); err == nil {
+		t.Fatal("accepted a target equal to the listen endpoint")
+	}
+	for _, target := range []string{"192.168.1.10:8080", "127.0.0.1:18080", ""} {
+		if err := selfForward(target, endpoint); err != nil {
+			t.Fatalf("rejected %q: %v", target, err)
+		}
+	}
+	if err := selfForward("192.168.1.10:18080", netip.MustParseAddrPort("192.168.1.10:0")); err != nil {
+		t.Fatalf("random port cannot loop: %v", err)
+	}
+	rule := Rule{Name: "loop", Protocol: "tcp", Listen: "192.168.1.10:18080", Target: "192.168.1.10:18080"}
+	if err := rule.normalize(); err == nil {
+		t.Fatal("normalize accepted a target equal to the listen address")
+	}
+}

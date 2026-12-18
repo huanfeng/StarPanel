@@ -102,6 +102,10 @@ func (r *Rule) normalize() error {
 	if err != nil || !listen.Addr().Is4() {
 		return errors.New("监听地址必须是 IPv4:端口，留空表示自动")
 	}
+	if target, err := netip.ParseAddrPort(r.Target); err == nil && !r.BindOnly &&
+		listen.Port() != 0 && !listen.Addr().IsUnspecified() && target == listen {
+		return errors.New("转发目标不能与监听地址相同，否则会形成转发回环")
+	}
 	if r.BindOnly {
 		// 只打洞不转发：入站流量由路由器直接转给目标，所以本地端口必须固定。
 		if r.Mode != "stun" || listen.Port() == 0 {

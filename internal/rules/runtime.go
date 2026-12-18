@@ -199,6 +199,19 @@ func (m *Manager) claim(protocol string, endpoint netip.AddrPort) (func(), error
 	}, nil
 }
 
+// selfForward 拒绝把流量转回规则自己的监听地址：否则每个连接都会无限转发给自己，耗尽连接数。
+// 监听地址可能是自动选择的，所以在解析出实际监听地址和目标地址后再比较。
+func selfForward(target string, endpoint netip.AddrPort) error {
+	if target == "" || endpoint.Port() == 0 {
+		return nil
+	}
+	resolved, err := netip.ParseAddrPort(target)
+	if err == nil && resolved.Addr().Unmap() == endpoint.Addr().Unmap() && resolved.Port() == endpoint.Port() {
+		return fmt.Errorf("转发目标 %s 就是本规则的监听地址，会形成转发回环，请改为实际服务的地址", target)
+	}
+	return nil
+}
+
 func (m *Manager) target(ctx context.Context, rule Rule) (string, error) {
 	if rule.BindOnly {
 		return "", nil
@@ -262,6 +275,9 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 	}()
 	target, err := m.target(ctx, rule)
 	if err != nil {
+		return nil, err
+	}
+	if err := selfForward(target, endpoint); err != nil {
 		return nil, err
 	}
 	if endpoint.Port() != 0 {
