@@ -149,6 +149,10 @@
         <button type="button" data-editor-pane="basic" aria-controls="editor-basic" aria-pressed="true">基础与转发</button>
         <button type="button" data-editor-pane="network" aria-controls="advanced" aria-pressed="false">网络与验证</button>
         <button type="button" data-editor-pane="webhook" aria-controls="editor-webhook" aria-pressed="false">Webhook</button>
+        <div class="editor-mode" role="group" aria-label="配置模式">
+          <button type="button" data-editor-mode="simple" aria-pressed="true">简易</button>
+          <button type="button" data-editor-mode="advanced" aria-pressed="false">高级</button>
+        </div>
       </div>
       <div class="drawer-body edit-body">
         <div class="editor-section-grid" id="editor-basic" data-form-pane="basic">
@@ -160,12 +164,8 @@
             <label class="check"><input type="checkbox" name="enabled" checked>启用规则</label>
           </section>
           <section class="form-section" aria-labelledby="routing-title">
-            <h3 id="routing-title">监听与转发</h3>
-            <div class="field">
-              <label for="listen">本地监听地址</label>
-              <input id="listen" name="listen" inputmode="url" required placeholder="192.168.1.10:18080" aria-describedby="listen-help">
-              <p class="help" id="listen-help">输入本机 IPv4 和端口。使用 0.0.0.0 时须在「网络与验证」中选择网卡。</p>
-            </div>
+            <h3 id="routing-title">转发</h3>
+            <input type="hidden" id="listen" name="listen">
             <div class="field" id="target-field"><label for="target">转发目标</label><input id="target" name="target" inputmode="url" required placeholder="127.0.0.1:8080"></div>
             <label class="check" id="bind-only-field"><input type="checkbox" name="bind_only">仅建立映射，由路由器转发（不使用内置转发，需固定监听端口）</label>
             <p class="help" id="bind-only-help" hidden>同时勾选 UPnP 时，填写的转发目标须为局域网 IPv4:端口，路由器会把外部端口直接转到该地址；未勾选 UPnP 时需在路由器上手动配置端口转发。</p>
@@ -173,9 +173,14 @@
         </div>
         <div id="advanced" class="editor-section-grid" data-form-pane="network" hidden>
           <section class="form-section" aria-labelledby="network-title">
-            <h3 id="network-title">网卡与网关</h3>
+            <h3 id="network-title">本地监听与网关</h3>
             <div class="field-row">
-              <div class="field"><label for="interface">网卡</label><input id="interface" name="interface" list="interface-names" placeholder="留空使用监听地址"><datalist id="interface-names"></datalist></div>
+              <div class="field"><label for="listen-ip">本地 IP</label><input id="listen-ip" inputmode="decimal" placeholder="留空自动" aria-describedby="listen-help"></div>
+              <div class="field"><label for="listen-port">本地端口</label><input id="listen-port" type="number" min="0" max="65535" step="1" placeholder="留空随机" aria-describedby="listen-help"></div>
+              <div class="field"><label for="interface">网卡</label><input id="interface" name="interface" list="interface-names" placeholder="留空自动"><datalist id="interface-names"></datalist></div>
+            </div>
+            <p class="help" id="listen-help">一般不用填写：自动使用默认出口网卡的地址和随机端口。勾选「仅建立映射」时需要固定端口。</p>
+            <div class="field-row">
               <div class="field" id="upnp-field"><label class="check"><input type="checkbox" name="upnp">UPnP 自动映射</label><input id="upnp_gateway" name="upnp_gateway" inputmode="decimal" placeholder="UPnP 网关，留空自动发现" aria-label="UPnP 网关"><p class="help">请路由器把同号外部端口映射到监听端口，每 60 秒续约，停用规则时删除。</p></div>
               <div class="field" id="natpmp-field"><label for="natpmp_gateway">NAT-PMP 网关</label><input id="natpmp_gateway" name="natpmp_gateway" inputmode="decimal" placeholder="192.168.1.1"></div>
             </div>

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"sync/atomic"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,4 +194,24 @@ func waitStatus(t *testing.T, manager *Manager, ready func(Status) bool) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func TestAutoListenUsesDefaultRouteAddress(t *testing.T) {
+	manager, err := Open(t.Context(), Options{Path: filepath.Join(t.TempDir(), "rules.json")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(manager.Close)
+	manager.interfaces = func() []Interface { return []Interface{{"lo-test", []string{"127.0.0.1"}}} }
+	manager.defaultAddr = func() (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil }
+	view, err := manager.Create(Rule{Name: "auto", Enabled: true, Mode: "forward", Protocol: "tcp", Target: "127.0.0.1:59003"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Rule.Listen != "0.0.0.0:0" {
+		t.Fatalf("empty listen normalized to %q", view.Rule.Listen)
+	}
+	waitStatus(t, manager, func(s Status) bool {
+		return s.Local != "" && strings.HasPrefix(s.Local, "127.0.0.1:") && strings.HasPrefix(s.Network, "自动 / lo-test")
+	})
 }

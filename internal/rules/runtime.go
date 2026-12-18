@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,6 +145,21 @@ func (m *Manager) listenEndpoint(rule Rule) (netip.AddrPort, string, error) {
 	requested := netip.MustParseAddrPort(rule.Listen)
 	if rule.Interface == "" && requested.Addr().IsLoopback() {
 		return requested, "本机回环", nil
+	}
+	if rule.Interface == "" && requested.Addr().IsUnspecified() {
+		// 自动：使用默认路由出口那块网卡的地址，网络切换后下一轮会跟着变化。
+		addr, err := m.defaultAddr()
+		if err != nil {
+			return netip.AddrPort{}, "自动", errors.New("没有找到默认出口网卡的 IPv4，请检查网络或手动指定网卡")
+		}
+		label := "自动 / " + addr.String()
+		for _, iface := range m.interfaces() {
+			if slices.Contains(iface.Addresses, addr.String()) {
+				label = "自动 / " + iface.Name + " / " + addr.String()
+				break
+			}
+		}
+		return netip.AddrPortFrom(addr, requested.Port()), label, nil
 	}
 	for _, iface := range m.interfaces() {
 		if rule.Interface != "" && rule.Interface != iface.Name {

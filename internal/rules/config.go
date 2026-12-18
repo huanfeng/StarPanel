@@ -72,6 +72,10 @@ type Rule struct {
 func (r *Rule) normalize() error {
 	r.Name = strings.TrimSpace(r.Name)
 	r.Listen = strings.TrimSpace(r.Listen)
+	if r.Listen == "" {
+		// 留空表示自动：默认出口网卡的 IPv4 加随机端口。
+		r.Listen = "0.0.0.0:0"
+	}
 	r.Interface = strings.TrimSpace(r.Interface)
 	r.Target = strings.TrimSpace(r.Target)
 	r.KeepaliveURL = strings.TrimSpace(r.KeepaliveURL)
@@ -95,8 +99,8 @@ func (r *Rule) normalize() error {
 		return errors.New("规则类型必须为 STUN 或端口转发")
 	}
 	listen, err := netip.ParseAddrPort(r.Listen)
-	if err != nil || !listen.Addr().Is4() || (listen.Addr().IsUnspecified() && r.Interface == "") {
-		return errors.New("监听地址必须是 IPv4:端口，使用 0.0.0.0 时须选择网卡")
+	if err != nil || !listen.Addr().Is4() {
+		return errors.New("监听地址必须是 IPv4:端口，留空表示自动")
 	}
 	if r.BindOnly {
 		// 只打洞不转发：入站流量由路由器直接转给目标，所以本地端口必须固定。

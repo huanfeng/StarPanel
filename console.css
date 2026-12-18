@@ -296,6 +296,9 @@ dialog::backdrop { background: #12213a66; }
 .dialog-tabs button { min-height: 34px; border-color: transparent; font-size: 13px; }
 .dialog-tabs button[aria-pressed="true"] { border-color: var(--line); background: var(--accent-soft); color: var(--accent-hover); }
 .editor-tabs { padding: 9px 23px; border-bottom: 1px solid var(--line); }
+.editor-mode { display: inline-flex; margin-left: auto; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.dialog-tabs .editor-mode button { min-height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; }
+.dialog-tabs .editor-mode button[aria-pressed="true"] { background: var(--surface); color: var(--accent-hover); box-shadow: 0 1px 2px rgb(15 23 42 / 12%); }
 .detail-tabs { margin-bottom: 15px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .edit-body { min-width: 0; }
 .editor-section-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }

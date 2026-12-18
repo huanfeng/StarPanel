@@ -85,6 +85,7 @@ type Manager struct {
 	sendUpdate     func(context.Context, string, string, publish.Update) error
 	sendWebhook    func(context.Context, publish.Webhook, publish.Update) error
 	interfaces     func() []Interface
+	defaultAddr    func() (netip.Addr, error)
 }
 
 func Open(parent context.Context, opts Options) (*Manager, error) {
@@ -99,7 +100,7 @@ func Open(parent context.Context, opts Options) (*Manager, error) {
 	ctx, cancel := context.WithCancel(parent)
 	m := &Manager{global: global,
 		ctx: ctx, cancel: cancel, opts: opts, bindings: make(map[binding]bool), logs: openRuleLogs(opts.Path, saved),
-		verifyEndpoint: verifyEndpoint, interfaces: Interfaces,
+		verifyEndpoint: verifyEndpoint, interfaces: Interfaces, defaultAddr: DefaultIPv4,
 	}
 	for _, rule := range saved {
 		m.entries = append(m.entries, m.start(rule))
@@ -279,7 +280,8 @@ func rulesConflict(a, b Rule) bool {
 	x := netip.MustParseAddrPort(a.Listen)
 	y := netip.MustParseAddrPort(b.Listen)
 	return a.Protocol == b.Protocol && x.Port() != 0 && x.Port() == y.Port() &&
-		((a.Interface == "" && b.Interface == "" && x.Addr() == y.Addr()) ||
+		((a.Interface == "" && b.Interface == "" &&
+			(x.Addr() == y.Addr() || x.Addr().IsUnspecified() || y.Addr().IsUnspecified())) ||
 			(a.Interface != "" && a.Interface == b.Interface &&
 				(x.Addr() == y.Addr() || x.Addr().IsUnspecified() || y.Addr().IsUnspecified())))
 }
@@ -346,6 +348,24 @@ func (m *Manager) update(ctx context.Context, e *entry, change func(*Status)) {
 type Interface struct {
 	Name      string   `json:"name"`
 	Addresses []string `json:"addresses"`
+}
+
+// DefaultIPv4 返回默认路由出口的本机 IPv4：UDP 只做路由选择，不发送任何数据包。
+func DefaultIPv4() (netip.Addr, error) {
+	conn, err := net.Dial("udp4", "223.5.5.5:53")
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	defer conn.Close()
+	local, ok := conn.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		return netip.Addr{}, errors.New("无法确定默认出口地址")
+	}
+	addr, ok := netip.AddrFromSlice(local.IP)
+	if !ok || !addr.Unmap().Is4() || addr.Unmap().IsUnspecified() {
+		return netip.Addr{}, errors.New("无法确定默认出口地址")
+	}
+	return addr.Unmap(), nil
 }
 
 func Interfaces() []Interface {

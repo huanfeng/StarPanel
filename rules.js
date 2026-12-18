@@ -18,6 +18,11 @@ const pageText = isForward
   ? { noun: "转发规则", emptyHint: "添加端口转发规则，把本机端口转发到内网目标。", tab: "网络", tls: "HTTPS 证书" }
   : { noun: "穿透规则", emptyHint: "添加 STUN 穿透规则，获取公网映射并检测连通性。", tab: "网络与验证", tls: "HTTPS 与公网验证" };
 const editorTabs = [...document.querySelectorAll("[data-editor-pane]")];
+// 穿透页的编辑框分简易和高级两种模式，并把监听地址拆成可选的 IP 和端口；转发页没有这些元素。
+const modeButtons = [...document.querySelectorAll("[data-editor-mode]")];
+const listenIP = byID("listen-ip") ?? null;
+const listenPort = byID("listen-port") ?? null;
+const EDITOR_MODE_KEY = "easypanel.editor-mode";
 const detailTabs = [...document.querySelectorAll("[data-detail-pane]")];
 const rows = new Map();
 const active = new Set();
@@ -56,6 +61,7 @@ let token = "";
 let editingID = null;
 let editorSaving = false;
 let editorPane = "basic";
+let editorMode = "advanced";
 let editorSession = 0;
 let webhookRevision = 0;
 let sendingTest = false;
@@ -220,7 +226,7 @@ function updateRow(row, entry) {
   setText(row.protocol, rule.protocol.toUpperCase());
   row.protocol.classList.toggle("udp", rule.protocol === "udp");
   renderPhase(row.phase, entry);
-  setText(row.local, status.local || rule.listen);
+  setText(row.local, status.local || listenLabel(rule.listen));
   setText(row.target, rule.bind_only ? (rule.upnp && rule.target ? "路由器转发 → " + rule.target : "由路由器转发") : rule.target);
   setText(row.mapped, status.mapped || "—");
   setText(row.usage, trafficText(entry));
@@ -435,7 +441,7 @@ function updateDetails() {
   const blocked = !token || active.has(selectedID) || deletion.open;
   for (const id of ["edit-rule", "toggle-rule", "delete-rule"]) byID(id).disabled = blocked;
   byID("check-rule").disabled = blocked || !rule.enabled;
-  const local = status.local || rule.listen;
+  const local = status.local || listenLabel(rule.listen);
   const address = externalHTTPS(status.https_url);
   whenChanged(byID("detail-addresses"), [rule.id, local, status.mapped, rule.mode, rule.bind_only, rule.target, address?.href], (node) => {
     const link = address ? element("a", "mono", address.href) : null;
@@ -540,8 +546,12 @@ function fieldState() {
   const tcp = control("protocol").value === "tcp";
   const bindOnly = stun && control("bind_only").checked;
   const upnpTarget = bindOnly && control("upnp").checked;
-  byID("bind-only-field").hidden = !stun;
-  byID("bind-only-help").hidden = !bindOnly;
+  const simple = modeButtons.length > 0 && editorMode === "simple";
+  byID("bind-only-field").hidden = !stun || simple;
+  byID("bind-only-help").hidden = !bindOnly || simple;
+  const networkTab = editorTabs.find((tab) => tab.dataset.editorPane === "network");
+  networkTab.hidden = simple;
+  if (simple && editorPane === "network") showEditorPane("basic");
   byID("target-field").hidden = bindOnly && !upnpTarget;
   control("target").required = !bindOnly || upnpTarget;
   control("target").disabled = bindOnly && !upnpTarget;
@@ -675,6 +685,39 @@ function showEditorPane(pane) {
   editor.querySelector(".edit-body").scrollTop = 0;
 }
 
+function setEditorMode(mode, remember = false) {
+  if (modeButtons.length === 0) return;
+  editorMode = mode;
+  for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.editorMode === mode));
+  if (remember) localStorage.setItem(EDITOR_MODE_KEY, mode);
+  fieldState();
+}
+
+// 规则已用到高级选项时直接打开高级模式，避免这些设置被隐藏；否则沿用上次选择的模式。
+function usesAdvanced(rule) {
+  if (!rule) return false;
+  const listen = endpoint(rule.listen ?? "");
+  return Boolean(
+    (listen && (listen.host !== "0.0.0.0" || listen.port !== 0)) || rule.interface || rule.bind_only || rule.upnp ||
+    rule.natpmp_gateway || rule.firewall_auto || rule.stun_servers?.length || rule.keepalive_url ||
+    (rule.interval_seconds && rule.interval_seconds !== 15) || rule.max_connections || rule.tls_cert ||
+    rule.verify_url || rule.public_host || rule.verify_disabled);
+}
+
+function splitListen(value) {
+  const listen = endpoint(value ?? "");
+  listenIP.value = listen && listen.host !== "0.0.0.0" ? listen.host : "";
+  listenPort.value = listen && listen.port !== 0 ? String(listen.port) : "";
+}
+
+function joinListen() {
+  const host = listenIP.value.trim();
+  const port = listenPort.value.trim();
+  if (host && !ipv4(host)) throw new Error("本地 IP 须为 IPv4 地址，留空自动。");
+  if (port && (!/^\d{1,5}$/.test(port) || Number(port) > 65535)) throw new Error("本地端口须为 0 到 65535，留空随机。");
+  return `${host || "0.0.0.0"}:${Number(port || 0)}`;
+}
+
 function showEditor(rule, trigger) {
   if (editorSaving || editor.open) return;
   editorTrigger = trigger;
@@ -692,6 +735,11 @@ function showEditor(rule, trigger) {
   control("interval_seconds").value = rule?.interval_seconds ?? 15;
   control("max_connections").value = rule?.max_connections || "";
   control("stun_servers").value = (rule?.stun_servers ?? []).join("\n");
+  if (listenIP) splitListen(rule?.listen);
+  if (modeButtons.length) {
+    editorMode = usesAdvanced(rule) ? "advanced" : (localStorage.getItem(EDITOR_MODE_KEY) === "advanced" ? "advanced" : "simple");
+    for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.editorMode === editorMode));
+  }
   populateWebhook(rule);
   control("webhook_global").checked = Boolean(rule?.webhook_global);
   setGlobalStatus("多条规则共用同一接口时，把当前配置存为全局，其它规则勾选「使用全局 Webhook」即可，无需重复填写地址和令牌。");
@@ -720,6 +768,13 @@ function focusOrigin(origin) {
   else byID("new-rule").focus();
 }
 
+// 0.0.0.0 表示自动选择默认出口网卡，端口 0 表示随机端口。
+function listenLabel(value) {
+  const listen = endpoint(value ?? "");
+  if (!listen || listen.host !== "0.0.0.0") return value;
+  return listen.port ? `自动:${listen.port}` : "自动";
+}
+
 function ipv4(value) {
   const segments = value.split(".");
   return segments.length === 4 && segments.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
@@ -738,6 +793,7 @@ function ruleFromForm() {
     rule[name] = input.disabled ? "" : input.value.trim();
   }
   rule.mode = pageMode;
+  if (listenIP) rule.listen = joinListen();
   rule.enabled = control("enabled").checked;
   rule.bind_only = rule.mode === "stun" && control("bind_only").checked;
   rule.firewall_auto = control("firewall_auto").checked;
@@ -753,9 +809,8 @@ function ruleFromForm() {
 
   const listen = endpoint(rule.listen);
   if (!rule.name) throw new Error("请输入规则名称。");
-  if (!listen || !ipv4(listen.host)) throw new Error("监听地址须为 IPv4:端口。");
-  if (listen.host === "0.0.0.0" && !rule.interface) throw new Error("监听 0.0.0.0 时请选择网卡。");
-  if (listen.port === 0 && rule.bind_only) throw new Error("仅建立映射需要使用固定监听端口。");
+  if (!listen || !ipv4(listen.host)) throw new Error("监听地址须为 IPv4:端口，0.0.0.0 表示自动选择。");
+  if (listen.port === 0 && rule.bind_only) throw new Error("仅建立映射需要在高级选项里填写固定的本地端口。");
   if ((!rule.bind_only || rule.upnp) && !endpoint(rule.target)?.port) throw new Error("请输入有效的转发目标 host:port。");
   if (rule.bind_only && rule.upnp && !ipv4(endpoint(rule.target).host)) throw new Error("配合 UPnP 时转发目标须为局域网 IPv4:端口。");
   if (rule.natpmp_gateway && !ipv4(rule.natpmp_gateway)) throw new Error("NAT-PMP 网关须为 IPv4 地址。");
@@ -1007,6 +1062,7 @@ byID("webhook-test-endpoint").addEventListener("keydown", (event) => {
   if (event.key === "Enter") event.preventDefault();
 });
 for (const tab of editorTabs) tab.addEventListener("click", () => showEditorPane(tab.dataset.editorPane));
+for (const button of modeButtons) button.addEventListener("click", () => setEditorMode(button.dataset.editorMode, true));
 for (const tab of detailTabs) tab.addEventListener("click", () => showDetailPane(tab.dataset.detailPane));
 for (const id of ["log-level", "log-kind", "log-search"]) byID(id).addEventListener("input", renderLogs);
 byID("reload-logs").addEventListener("click", () => refreshLogs(true));

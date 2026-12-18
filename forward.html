@@ -128,7 +128,7 @@
             <div class="field">
               <label for="listen">本地监听地址</label>
               <input id="listen" name="listen" inputmode="url" required placeholder="192.168.1.10:18080" aria-describedby="listen-help">
-              <p class="help" id="listen-help">输入本机 IPv4 和端口。使用 0.0.0.0 时须在「网络与验证」中选择网卡。</p>
+              <p class="help" id="listen-help">输入本机 IPv4 和端口。IP 填 0.0.0.0 表示自动使用默认出口网卡的地址。</p>
             </div>
             <div class="field" id="target-field"><label for="target">转发目标</label><input id="target" name="target" inputmode="url" required placeholder="127.0.0.1:8080"></div>
             <label class="check" id="bind-only-field"><input type="checkbox" name="bind_only">仅建立映射，由路由器转发（不使用内置转发，需固定监听端口）</label>
