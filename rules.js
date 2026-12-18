@@ -48,7 +48,7 @@ const logDateFormat = new Intl.DateTimeFormat("zh-CN", {
 const logLevels = { info: "信息", success: "成功", warn: "警告", error: "错误" };
 const logKinds = {
   lifecycle: "规则状态", probe: "连接检测", mapping: "公网映射", verification: "公网验证",
-  webhook: "Webhook", forwarding: "转发", gateway: "网关",
+  webhook: "Webhook", forwarding: "转发", gateway: "网关", script: "脚本",
 };
 const textFields = [
   "name", "mode", "protocol", "listen", "interface", "target", "keepalive_url",
@@ -549,6 +549,8 @@ function fieldState() {
   const simple = modeButtons.length > 0 && editorMode === "simple";
   byID("bind-only-field").hidden = !stun || simple;
   byID("bind-only-help").hidden = !bindOnly || simple;
+  const scriptField = byID("script-field") ?? null;
+  if (scriptField) scriptField.hidden = simple;
   const networkTab = editorTabs.find((tab) => tab.dataset.editorPane === "network");
   networkTab.hidden = simple;
   if (simple && editorPane === "network") showEditorPane("basic");
@@ -701,7 +703,7 @@ function usesAdvanced(rule) {
     (listen && (listen.host !== "0.0.0.0" || listen.port !== 0)) || rule.interface || rule.bind_only || rule.upnp ||
     rule.natpmp_gateway || rule.firewall_auto || rule.stun_servers?.length || rule.keepalive_url ||
     (rule.interval_seconds && rule.interval_seconds !== 15) || rule.max_connections || rule.tls_cert ||
-    rule.verify_url || rule.public_host || rule.verify_disabled);
+    rule.verify_url || rule.public_host || rule.verify_disabled || rule.script);
 }
 
 function splitListen(value) {
@@ -736,6 +738,7 @@ function showEditor(rule, trigger) {
   control("max_connections").value = rule?.max_connections || "";
   control("stun_servers").value = (rule?.stun_servers ?? []).join("\n");
   if (listenIP) splitListen(rule?.listen);
+  if (control("script")) control("script").value = rule?.script || "";
   if (modeButtons.length) {
     editorMode = usesAdvanced(rule) ? "advanced" : (localStorage.getItem(EDITOR_MODE_KEY) === "advanced" ? "advanced" : "simple");
     for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.editorMode === editorMode));
@@ -794,6 +797,7 @@ function ruleFromForm() {
   }
   rule.mode = pageMode;
   if (listenIP) rule.listen = joinListen();
+  rule.script = control("script")?.value.trim() ?? "";
   rule.enabled = control("enabled").checked;
   rule.bind_only = rule.mode === "stun" && control("bind_only").checked;
   rule.firewall_auto = control("firewall_auto").checked;

@@ -64,6 +64,7 @@ type entry struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	check   chan struct{}
+	script  scriptState
 }
 
 type binding struct {

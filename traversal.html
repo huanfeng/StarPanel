@@ -122,6 +122,7 @@
               <option value="probe">连接检测</option><option value="mapping">公网映射</option>
               <option value="verification">公网验证</option><option value="webhook">Webhook</option>
               <option value="forwarding">转发</option><option value="gateway">网关</option>
+              <option value="script">脚本</option>
             </select></label>
             <label class="field log-search"><span>搜索日志</span><input id="log-search" type="search" placeholder="例如超时或 HTTP 503" autocomplete="off"></label>
             <button id="reload-logs" type="button">刷新</button>
@@ -148,7 +149,7 @@
       <div class="dialog-tabs editor-tabs" role="group" aria-label="规则配置分类">
         <button type="button" data-editor-pane="basic" aria-controls="editor-basic" aria-pressed="true">基础与转发</button>
         <button type="button" data-editor-pane="network" aria-controls="advanced" aria-pressed="false">网络与验证</button>
-        <button type="button" data-editor-pane="webhook" aria-controls="editor-webhook" aria-pressed="false">Webhook</button>
+        <button type="button" data-editor-pane="webhook" aria-controls="editor-webhook" aria-pressed="false">Webhook 与脚本</button>
         <div class="editor-mode" role="group" aria-label="配置模式">
           <button type="button" data-editor-mode="simple" aria-pressed="true">简易</button>
           <button type="button" data-editor-mode="advanced" aria-pressed="false">高级</button>
@@ -298,6 +299,11 @@
                 </div>
               </section>
             </div>
+          </section>
+          <section class="form-section" id="script-field" aria-labelledby="script-title">
+            <h3 id="script-title"><label for="script">地址变化时执行脚本</label></h3>
+            <textarea id="script" name="script" rows="3" maxlength="4096" spellcheck="false" placeholder="例如 wget -qO- &quot;http://192.168.1.1/set?addr=#{address}&quot;"></textarea>
+            <p class="help">公网映射地址变化时执行一次，留空不执行。可使用 <code>#{ip}</code>、<code>#{port}</code>、<code>#{address}</code>，以及环境变量 <code>EASYPANEL_IP</code>、<code>EASYPANEL_PORT</code>、<code>EASYPANEL_RULE_NAME</code> 等。超过 60 秒会被终止，输出记录在规则日志中。</p>
           </section>
         </div>
       </div>

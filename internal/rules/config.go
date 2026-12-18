@@ -67,6 +67,8 @@ type Rule struct {
 	MaxConnections int `json:"max_connections,omitempty"`
 	// WebhookGlobal 为 true 时使用全局 Webhook 模板，规则自身的 webhook_* 字段必须为空。
 	WebhookGlobal bool `json:"webhook_global,omitempty"`
+	// Script 在公网映射地址变化时用 sh -c（Windows 为 cmd /C）执行，留空不执行。
+	Script string `json:"script,omitempty"`
 }
 
 func (r *Rule) normalize() error {
@@ -145,6 +147,13 @@ func (r *Rule) normalize() error {
 			endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" {
 			return errors.New("保活地址必须是有效的 HTTP 或 HTTPS URL")
 		}
+	}
+	r.Script = strings.TrimSpace(strings.ReplaceAll(r.Script, "\r\n", "\n"))
+	if len(r.Script) > MaxScriptBytes {
+		return fmt.Errorf("脚本不能超过 %d 字节", MaxScriptBytes)
+	}
+	if r.Script != "" && r.Mode != "stun" {
+		return errors.New("地址变化脚本仅适用于 STUN 规则")
 	}
 	if r.UPnPGateway != "" && !r.UPnP {
 		r.UPnPGateway = ""

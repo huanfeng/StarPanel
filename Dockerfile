@@ -7,7 +7,8 @@ COPY internal/ ./internal/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/easypanel . \
     && install -d -m 0750 /rootfs/data
 
-FROM scratch
+# busybox 提供 sh、wget 等命令，供规则的「地址变化时执行脚本」使用；只多约 1~2 MB。
+FROM busybox:stable-musl
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/easypanel /easypanel
 COPY --from=build --chown=65532:65532 /rootfs/ /

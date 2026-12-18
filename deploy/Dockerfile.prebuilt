@@ -1,5 +1,6 @@
 # 预编译二进制的运行镜像：目标机拉取 Go 基础镜像很慢时使用（由 scripts/deploy.sh 驱动）。
-FROM scratch
+# busybox 提供 sh、wget 等命令，供规则的「地址变化时执行脚本」使用；只多约 1~2 MB。
+FROM busybox:stable-musl
 COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY easypanel /easypanel
 COPY --chown=65532:65532 rootfs/ /

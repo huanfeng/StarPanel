@@ -199,6 +199,29 @@ func (m *Manager) claim(protocol string, endpoint netip.AddrPort) (func(), error
 	}, nil
 }
 
+func (m *Manager) runRuleScript(ctx context.Context, e *entry, rule Rule, mapped netip.AddrPort, local string) {
+	m.record(ctx, e, "info", "script", "公网地址变为 "+mapped.String()+"，开始执行脚本")
+	output, err := runScript(ctx, rule, mapped, local)
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		// 失败后清除记录，下一次检测到映射时会重试。
+		e.script.reset()
+		message := "脚本执行失败：" + err.Error()
+		if output != "" {
+			message += "；输出：" + output
+		}
+		m.record(ctx, e, "error", "script", message)
+		return
+	}
+	message := "脚本执行完成"
+	if output != "" {
+		message += "，输出：" + output
+	}
+	m.record(ctx, e, "success", "script", message)
+}
+
 // selfForward 拒绝把流量转回规则自己的监听地址：否则每个连接都会无限转发给自己，耗尽连接数。
 // 监听地址可能是自动选择的，所以在解析出实际监听地址和目标地址后再比较。
 func selfForward(target string, endpoint netip.AddrPort) error {
@@ -308,6 +331,10 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 			current = nil
 		}
 		canVerify := m.observe(ctx, e, o)
+		if rule.Script != "" && publish.PublicEndpoint(o.mapped) && e.script.changed(o.mapped) {
+			mapped, local := o.mapped, o.local
+			r.jobs.Go(func() { m.runRuleScript(ctx, e, rule, mapped, local) })
+		}
 		canPublishMapped := rule.WebhookTrigger == "mapped" && publish.PublicEndpoint(o.mapped)
 		if (!canVerify && !canPublishMapped) || ctx.Err() != nil {
 			return
