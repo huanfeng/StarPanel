@@ -36,16 +36,12 @@ type cloudflareClient struct {
 	zones map[string]string
 }
 
-func newCloudflareClient(base string, client *http.Client, cfg CloudflareConfig) *cloudflareClient {
+func newCloudflareClient(base string, client *http.Client, token string, cfg CloudflareConfig) *cloudflareClient {
 	if base == "" {
 		base = defaultCloudflareBase
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
-	}
-	token := ""
-	if cfg.APIToken != nil {
-		token = *cfg.APIToken
 	}
 	return &cloudflareClient{
 		base: strings.TrimRight(base, "/"), token: token, zoneID: cfg.ZoneID, ttl: cfg.TTL,

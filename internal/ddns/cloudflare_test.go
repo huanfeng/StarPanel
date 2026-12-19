@@ -47,8 +47,11 @@ func (f *fakeCF) handler(t *testing.T) http.Handler {
 		path := strings.TrimPrefix(r.URL.Path, "/client/v4")
 		if path == "/zones" {
 			var result []map[string]string
-			if id, ok := f.zones[r.URL.Query().Get("name")]; ok {
-				result = append(result, map[string]string{"id": id})
+			name := r.URL.Query().Get("name")
+			for zone, id := range f.zones {
+				if name == "" || name == zone {
+					result = append(result, map[string]string{"id": id, "name": zone})
+				}
 			}
 			reply(200, true, result, "")
 			return
@@ -95,16 +98,17 @@ func (f *fakeCF) handler(t *testing.T) http.Handler {
 }
 
 func newTestCF(t *testing.T, f *fakeCF, cfg CloudflareConfig) *cloudflareClient {
+	return newTestCFToken(t, f, testToken, cfg)
+}
+
+func newTestCFToken(t *testing.T, f *fakeCF, token string, cfg CloudflareConfig) *cloudflareClient {
 	t.Helper()
 	server := httptest.NewServer(f.handler(t))
 	t.Cleanup(server.Close)
-	if cfg.APIToken == nil {
-		cfg.APIToken = ptr(testToken)
-	}
 	if cfg.TTL == 0 {
 		cfg.TTL = 1
 	}
-	return newCloudflareClient(server.URL+"/client/v4", server.Client(), cfg)
+	return newCloudflareClient(server.URL+"/client/v4", server.Client(), token, cfg)
 }
 
 func TestCloudflareCreateUpdateSkip(t *testing.T) {
@@ -221,14 +225,14 @@ func TestCloudflareErrorsDoNotLeakToken(t *testing.T) {
 	}
 
 	// 鉴权失败（错误 Token）。
-	bad := newTestCF(t, newFakeCF(), CloudflareConfig{APIToken: ptr("wrong-token-value")})
+	bad := newTestCFToken(t, newFakeCF(), "wrong-token-value", CloudflareConfig{})
 	_, err = bad.Sync(t.Context(), "home.example.com", netip.MustParseAddr("203.0.113.1"))
 	if err == nil || strings.Contains(err.Error(), "wrong-token-value") {
 		t.Fatalf("auth error: %v", err)
 	}
 
 	// 网络错误同样不含 Token。
-	c2 := newCloudflareClient("http://127.0.0.1:1/client/v4", nil, CloudflareConfig{APIToken: ptr(testToken), TTL: 1})
+	c2 := newCloudflareClient("http://127.0.0.1:1/client/v4", nil, testToken, CloudflareConfig{TTL: 1})
 	_, err = c2.Sync(t.Context(), "home.example.com", netip.MustParseAddr("203.0.113.1"))
 	if err == nil || strings.Contains(err.Error(), testToken) {
 		t.Fatalf("network error: %v", err)

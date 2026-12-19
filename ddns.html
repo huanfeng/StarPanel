@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/console.css">
   <script src="/ui.js"></script>
   <script src="/ddns.js" defer></script>
+  <script src="/ddns-accounts.js" defer></script>
 </head>
 <body data-feature="ddns">
   <div class="console-shell">
@@ -21,7 +22,14 @@
         <p class="live-pill" id="connection-status" role="status">正在连接</p>
       </header>
       <main class="content ddns-console">
+        <header class="page-head has-tabs">
+          <div class="page-tabs" role="tablist" aria-label="动态域名" data-tabs>
+            <button type="button" role="tab" data-tab="tasks">任务列表</button>
+            <button type="button" role="tab" data-tab="accounts">DNS 账号</button>
+          </div>
+        </header>
         <div class="feature-off-state" data-static><span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span><h3>动态域名当前已关闭</h3><p>打开后即可配置和使用，已有配置会保留。</p><button type="button" class="primary" disabled>打开</button></div>
+        <div class="tab-panel" data-tab-panel="tasks">
         <section class="panel" aria-labelledby="list-title">
           <header class="panel-heading">
             <div class="panel-title"><h2 id="list-title">DDNS 任务</h2><span id="task-count" hidden></span></div>
@@ -37,6 +45,26 @@
           <footer class="panel-footer" id="list-footer" hidden><span id="list-summary"></span><span id="last-sync"></span></footer>
         </section>
         <noscript><p class="notice error-text">DDNS 管理需要启用浏览器的 JavaScript。</p></noscript>
+        </div>
+        <div class="tab-panel" data-tab-panel="accounts" hidden>
+        <section class="panel" aria-labelledby="accounts-title">
+          <header class="panel-heading">
+            <div class="panel-title"><h2 id="accounts-title">DNS 账号</h2><span id="account-count" hidden></span></div>
+            <button id="new-account" class="primary" type="button" disabled><span aria-hidden="true">+</span> 添加账号</button>
+          </header>
+          <p class="tab-intro account-intro">服务商的凭据只在这里保存一份，DDNS 任务里选择账号即可；修改 Token 后，使用该账号的任务会自动重启。</p>
+          <table class="rule-table account-table" aria-label="DNS 账号" id="account-table" hidden>
+            <thead><tr><th scope="col">名称</th><th scope="col">类型</th><th scope="col">凭据</th><th scope="col">使用中的任务</th><th scope="col">操作</th></tr></thead>
+            <tbody id="account-list"></tbody>
+          </table>
+          <div class="empty" id="empty-accounts">
+            <span class="empty-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+            <h3 id="empty-accounts-title">正在加载账号</h3>
+            <p id="empty-accounts-description"></p>
+            <button id="empty-account-action" class="primary" type="button" hidden>添加账号</button>
+          </div>
+        </section>
+        </div>
       </main>
     </div>
   </div>
@@ -93,8 +121,8 @@
             </div>
             <div class="field" data-source="http">
               <label for="http_urls">查询地址</label>
-              <textarea id="http_urls" name="http_urls" rows="3" spellcheck="false" autocapitalize="off" placeholder="每行一个，例如&#10;https://api.ipify.org" aria-describedby="http-help"></textarea>
-              <p class="help" id="http-help">每行一个 http(s) 地址，返回内容应为纯文本 IP；按顺序尝试，首个成功即采用。</p>
+              <textarea id="http_urls" name="http_urls" rows="4" spellcheck="false" autocapitalize="off" placeholder="留空使用内置列表" aria-describedby="http-help"></textarea>
+              <p class="help" id="http-help">留空使用内置列表。每行一个 http(s) 地址，返回纯文本 IP；按顺序尝试，第一个返回合法公网 IP 的即采用，失败的地址会记一条警告日志。</p>
             </div>
             <div class="field" data-source="rule">
               <label for="source_rule">STUN 规则</label>
@@ -114,10 +142,9 @@
 
             <div class="ddns-provider" data-provider="cloudflare">
               <div class="field">
-                <label for="cf_api_token">API Token</label>
-                <input id="cf_api_token" name="cf_api_token" type="password" autocomplete="new-password" maxlength="512" placeholder="需要 Zone:DNS:Edit 权限" aria-describedby="cf-token-help">
-                <p class="help" id="cf-token-help">令牌仅在保存时提交，不会再次显示。</p>
-                <label id="cf-clear-token" class="check" hidden><input type="checkbox" name="cf_clear_token">清除已保存的 Token</label>
+                <label for="cf_account">Cloudflare 账号</label>
+                <select id="cf_account" name="cf_account" aria-describedby="cf-account-help"></select>
+                <p class="help" id="cf-account-help">Token 保存在账号里，在「DNS 账号」标签页中添加或修改。</p>
               </div>
               <div class="field-row">
                 <div class="field">
@@ -225,6 +252,27 @@
         </section>
       </div>
     </div>
+  </dialog>
+
+  <dialog class="confirmation account-editor" id="account-editor" aria-labelledby="account-editor-title">
+    <form method="post" id="account-form" novalidate>
+      <h2 id="account-editor-title">添加账号</h2>
+      <div class="field"><label for="account_name">名称</label><input id="account_name" name="account_name" required maxlength="64" autocomplete="off" placeholder="例如 Cloudflare 主账号"></div>
+      <div class="field">
+        <label for="account_provider">类型</label>
+        <select id="account_provider" name="account_provider"><option value="cloudflare">Cloudflare</option></select>
+      </div>
+      <div class="field">
+        <label for="account_token">API Token</label>
+        <input id="account_token" name="account_token" type="password" autocomplete="new-password" maxlength="512" spellcheck="false" aria-describedby="account-token-help">
+        <p class="help" id="account-token-help">在 Cloudflare「我的个人资料 → API 令牌」用「编辑区域 DNS」模板创建。保存后不再显示。</p>
+      </div>
+      <div class="drawer-footer">
+        <p id="account-error" class="error-text" role="alert"></p>
+        <button id="account-cancel" type="button">取消</button>
+        <button id="account-save" class="primary" type="submit">保存账号</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog class="confirmation" id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">

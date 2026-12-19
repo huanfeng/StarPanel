@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -85,18 +84,29 @@ type sourceResolver struct {
 	fetch func(ctx context.Context, url, version string) (string, error)
 }
 
-func (r sourceResolver) resolve(ctx context.Context, src Source, version string) (netip.Addr, error) {
+// resolution 是一次 IP 检测的结果。Failures 与 Used 仅在 HTTP 来源时有值：
+// Failures 为本次在成功前（或全部）失败的查询地址，Used 为最终采用的地址。
+type resolution struct {
+	Addr     netip.Addr
+	Failures []sourceFailure
+	Used     string
+}
+
+func (r sourceResolver) resolve(ctx context.Context, src Source, version string) (resolution, error) {
 	switch src.Type {
 	case "interface":
-		return r.fromInterface(src.Interface, version)
+		addr, err := r.fromInterface(src.Interface, version)
+		return resolution{Addr: addr}, err
 	case "rule":
-		return r.fromRule(src.RuleID, version)
+		addr, err := r.fromRule(src.RuleID, version)
+		return resolution{Addr: addr}, err
 	default:
 		urls := src.HTTPURLs
 		if len(urls) == 0 {
-			urls = defaultHTTPURLs
+			urls = DefaultHTTPURLs(version)
 		}
-		return r.fromHTTP(ctx, urls, version)
+		addr, failures, used, err := r.fromHTTP(ctx, urls, version)
+		return resolution{Addr: addr, Failures: failures, Used: used}, err
 	}
 }
 
@@ -163,55 +173,34 @@ func (r sourceResolver) fromRule(id, version string) (netip.Addr, error) {
 	return netip.Addr{}, errors.New("所选规则不存在")
 }
 
-// fromHTTP 并发查询全部地址，需有严格多数（按配置的地址总数计）返回同一个合法 IP。
-func (r sourceResolver) fromHTTP(ctx context.Context, urls []string, version string) (netip.Addr, error) {
-	type answer struct {
-		addr netip.Addr
-		err  error
-	}
-	answers := make([]answer, len(urls))
-	var wg sync.WaitGroup
-	for i, u := range urls {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			text, err := r.fetch(ctx, u, version)
-			if err != nil {
-				answers[i].err = err
-				return
-			}
-			addr, err := parseIPText(text)
-			if err != nil || !usableIP(addr, version) {
-				answers[i].err = fmt.Errorf("返回的不是可用的公网 %s 地址", familyName(version))
-				return
-			}
-			answers[i].addr = addr
-		}()
-	}
-	wg.Wait()
-	counts := make(map[netip.Addr]int)
-	var firstErr error
-	for _, a := range answers {
-		if a.err != nil {
-			if firstErr == nil {
-				firstErr = a.err
-			}
-			continue
+// sourceFailure 是某个 HTTP 查询地址的失败原因。
+type sourceFailure struct {
+	URL string
+	Err error
+}
+
+// fromHTTP 按顺序查询，第一个返回合法公网地址的即采用。外部服务不受我们控制，
+// 格式可能变化或临时不可用，所以不比较各家结果，只把失败的地址交给调用方记录警告。
+func (r sourceResolver) fromHTTP(ctx context.Context, urls []string, version string) (netip.Addr, []sourceFailure, string, error) {
+	var failures []sourceFailure
+	for _, u := range urls {
+		text, err := r.fetch(ctx, u, version)
+		if ctx.Err() != nil {
+			return netip.Addr{}, failures, "", ctx.Err()
 		}
-		counts[a.addr]++
-	}
-	for addr, n := range counts {
-		if n*2 > len(urls) {
-			return addr, nil
+		if err == nil {
+			addr, parseErr := parseIPText(text)
+			if parseErr == nil && usableIP(addr, version) {
+				return addr, failures, u, nil
+			}
+			err = fmt.Errorf("返回的不是可用的公网 %s 地址", familyName(version))
 		}
+		failures = append(failures, sourceFailure{URL: u, Err: err})
 	}
-	if err := ctx.Err(); err != nil {
-		return netip.Addr{}, err
+	if len(failures) == 0 {
+		return netip.Addr{}, nil, "", errors.New("没有可用的 IP 查询地址")
 	}
-	if len(counts) == 0 && firstErr != nil {
-		return netip.Addr{}, fmt.Errorf("所有 IP 查询来源均失败: %w", firstErr)
-	}
-	return netip.Addr{}, fmt.Errorf("IP 查询来源结果不一致或有效结果不足（%d 个来源）", len(urls))
+	return netip.Addr{}, failures, "", fmt.Errorf("全部 %d 个 IP 查询地址均失败，最后一个: %w", len(failures), failures[len(failures)-1].Err)
 }
 
 // newHTTPFetcher 返回按 IP 协议族拨号的文本获取函数。client 非空时直接使用（测试注入）。

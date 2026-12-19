@@ -30,6 +30,7 @@ type harness struct {
 	mu       sync.Mutex
 	webhooks []publish.Update
 	hookErr  error
+	account  string
 }
 
 func newHarness(t *testing.T, extra func(*Options)) *harness {
@@ -60,6 +61,11 @@ func newHarness(t *testing.T, extra func(*Options)) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
+	account, err := m.CreateAccount(Account{Name: "测试账号", Provider: "cloudflare", APIToken: ptr(testToken)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.account = account.ID
 	m.sendWebhook = func(_ context.Context, w publish.Webhook, u publish.Update, _ func(publish.WebhookAttempt)) (publish.WebhookResult, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -114,6 +120,7 @@ func (h *harness) cfTask() Task {
 	task := cfTask()
 	task.Domains = []string{"home.example.com"}
 	task.Source = Source{Type: "http", HTTPURLs: []string{h.ipURL}}
+	task.Account = h.account
 	return task
 }
 
@@ -373,21 +380,20 @@ func TestUnverifiedRuleDoesNotUpdate(t *testing.T) {
 	}
 }
 
-func TestUpdatePreservesSecretsAndRestarts(t *testing.T) {
+func TestUpdateRestartsTaskWithAccountToken(t *testing.T) {
 	h := newHarness(t, nil)
 	view, _ := h.m.Create(h.cfTask())
 	h.cycleDone()
 	next := h.cfTask()
-	next.Cloudflare.APIToken = nil // 未提交，应沿用
 	next.Name = "renamed"
 	updated, err := h.m.Update(view.Task.ID, next)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.Task.Name != "renamed" || !updated.Task.Cloudflare.APITokenSet {
+	if updated.Task.Name != "renamed" || updated.Task.Account != h.account {
 		t.Fatalf("%+v", updated.Task)
 	}
-	h.cycleDone() // 新运行循环立即检测，凭沿用的 Token 才能通过 Cloudflare 鉴权
+	h.cycleDone() // 新运行循环立即检测，凭账号里的 Token 才能通过 Cloudflare 鉴权
 	if v := h.view(view.Task.ID); v.Status.Phase != "ok" {
 		t.Fatalf("restarted task failed: %+v", v.Status)
 	}

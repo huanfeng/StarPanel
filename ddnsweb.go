@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"io"
 	"net/http"
 	"net/netip"
+	"time"
 
 	"easypanel/internal/ddns"
 	"easypanel/internal/publish"
@@ -16,6 +18,9 @@ var ddnsHTML string
 
 //go:embed ddns.js
 var ddnsJS string
+
+//go:embed ddns-accounts.js
+var ddnsAccountsJS string
 
 // ddnsRuleEndpoints 把规则当前的公网映射提供给 DDNS 作为 IP 来源。
 // 规则已启用且公网验证通过（reachable）时标记为 Verified；配置了公网探针时标记为 Probed，
@@ -51,7 +56,7 @@ func (a *webApp) ddnsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/ddns", func(w http.ResponseWriter, _ *http.Request) {
 		m := a.ddnsM()
 		if m == nil {
-			writeRuleJSON(w, http.StatusOK, map[string]any{"csrf": a.csrf, "tasks": []ddns.View{}, "interfaces": []ddns.NetInterface{}, "rules": []any{}, "disabled": true})
+			writeRuleJSON(w, http.StatusOK, map[string]any{"csrf": a.csrf, "tasks": []ddns.View{}, "accounts": []ddns.PublicAccount{}, "interfaces": []ddns.NetInterface{}, "rules": []any{}, "disabled": true})
 			return
 		}
 		type ruleItem struct {
@@ -66,12 +71,23 @@ func (a *webApp) ddnsRoutes(mux *http.ServeMux) {
 			rules = append(rules, ruleItem{r.ID, r.Name, r.Address, r.Verified, r.Probed})
 		}
 		writeRuleJSON(w, http.StatusOK, struct {
-			CSRF       string              `json:"csrf"`
-			Tasks      []ddns.View         `json:"tasks"`
-			Interfaces []ddns.NetInterface `json:"interfaces"`
-			Rules      []ruleItem          `json:"rules"`
-		}{a.csrf, m.List(), ddns.SystemInterfaces(), rules})
+			CSRF       string               `json:"csrf"`
+			Tasks      []ddns.View          `json:"tasks"`
+			Accounts   []ddns.PublicAccount `json:"accounts"`
+			Interfaces []ddns.NetInterface  `json:"interfaces"`
+			Rules      []ruleItem           `json:"rules"`
+			HTTPURLs   map[string][]string  `json:"default_http_urls"`
+		}{a.csrf, m.List(), m.Accounts(), ddns.SystemInterfaces(), rules,
+			map[string][]string{"ipv4": ddns.DefaultHTTPURLs("ipv4"), "ipv6": ddns.DefaultHTTPURLs("ipv6")}})
 	})
+	mux.HandleFunc("GET /ddns-accounts.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = io.WriteString(w, ddnsAccountsJS)
+	})
+	mux.HandleFunc("POST /api/ddns/accounts", a.ddnsAccountMutation)
+	mux.HandleFunc("PUT /api/ddns/accounts/{id}", a.ddnsAccountMutation)
+	mux.HandleFunc("DELETE /api/ddns/accounts/{id}", a.ddnsAccountMutation)
+	mux.HandleFunc("POST /api/ddns/accounts/{id}/check", a.ddnsAccountCheck)
 	mux.HandleFunc("POST /api/ddns", a.ddnsMutation)
 	mux.HandleFunc("PUT /api/ddns/{id}", a.ddnsMutation)
 	mux.HandleFunc("PATCH /api/ddns/{id}", a.ddnsMutation)
@@ -149,4 +165,65 @@ func (a *webApp) ddnsMutation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeRuleJSON(w, http.StatusOK, view)
+}
+
+func (a *webApp) ddnsAccountMutation(w http.ResponseWriter, r *http.Request) {
+	if !a.allowMutation(w, r) {
+		return
+	}
+	m := a.ddnsM()
+	if m == nil {
+		featureOff(w)
+		return
+	}
+	id := r.PathValue("id")
+	var account ddns.PublicAccount
+	var err error
+	if r.Method == http.MethodDelete {
+		err = m.DeleteAccount(id)
+	} else {
+		var body ddns.Account
+		if !decodeWebJSON(w, r, &body) {
+			writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": "账号 JSON 无效"})
+			return
+		}
+		if r.Method == http.MethodPut {
+			account, err = m.UpdateAccount(id, body)
+		} else {
+			account, err = m.CreateAccount(body)
+		}
+	}
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, ddns.ErrAccountNotFound) {
+			status = http.StatusNotFound
+		}
+		writeRuleJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeRuleJSON(w, http.StatusOK, account)
+}
+
+// ddnsAccountCheck 用账号凭据实际调用一次服务商接口，返回可访问的域名。
+func (a *webApp) ddnsAccountCheck(w http.ResponseWriter, r *http.Request) {
+	if !a.allowMutation(w, r) {
+		return
+	}
+	m := a.ddnsM()
+	if m == nil {
+		featureOff(w)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	check, err := m.CheckAccount(ctx, r.PathValue("id"))
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, ddns.ErrAccountNotFound) {
+			status = http.StatusNotFound
+		}
+		writeRuleJSON(w, status, map[string]any{"error": err.Error(), "zones": check.Zones})
+		return
+	}
+	writeRuleJSON(w, http.StatusOK, check)
 }

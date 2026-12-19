@@ -3,8 +3,6 @@ package ddns
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,7 +15,10 @@ import (
 	"easypanel/internal/publish"
 )
 
-var ErrNotFound = errors.New("任务不存在")
+var (
+	ErrNotFound        = errors.New("任务不存在")
+	ErrAccountNotFound = errors.New("账号不存在")
+)
 
 type Options struct {
 	Path string
@@ -67,11 +68,14 @@ type Status struct {
 }
 
 type entry struct {
-	task   Task
-	status Status
-	cancel context.CancelFunc
-	done   chan struct{}
-	check  chan struct{}
+	task Task
+	// token 为启动时所用账号的凭据；secrets 为日志与错误中要脱敏的全部密文。
+	token   string
+	secrets []string
+	status  Status
+	cancel  context.CancelFunc
+	done    chan struct{}
+	check   chan struct{}
 }
 
 type Manager struct {
@@ -82,6 +86,7 @@ type Manager struct {
 	mu     sync.Mutex
 
 	entries  []*entry
+	accounts []Account
 	logs     *taskLogs
 	resolver sourceResolver
 	now      func() time.Time
@@ -90,12 +95,18 @@ type Manager struct {
 }
 
 func Open(parent context.Context, opts Options) (*Manager, error) {
-	saved, err := readTasks(opts.Path)
+	accounts, saved, migrated, err := readConfig(opts.Path)
 	if err != nil {
 		return nil, err
 	}
+	if migrated {
+		// v1 把 Token 存在任务里：写回 v2，Token 移到账号中。
+		if err := writeConfig(opts.Path, accounts, saved); err != nil {
+			return nil, fmt.Errorf("迁移 DDNS 配置失败: %w", err)
+		}
+	}
 	ctx, cancel := context.WithCancel(parent)
-	m := &Manager{ctx: ctx, cancel: cancel, opts: opts, now: opts.Now, sendWebhook: publish.DeliverWebhook}
+	m := &Manager{ctx: ctx, cancel: cancel, opts: opts, now: opts.Now, accounts: accounts, sendWebhook: publish.DeliverWebhook}
 	if m.now == nil {
 		m.now = time.Now
 	}
@@ -143,9 +154,7 @@ func snapshot(e *entry) View {
 }
 
 func (m *Manager) Create(task Task) (View, error) {
-	var id [12]byte
-	_, _ = rand.Read(id[:])
-	task.ID = hex.EncodeToString(id[:])
+	task.ID = newID()
 	return m.save(task.ID, &task, true)
 }
 
@@ -223,6 +232,9 @@ func (m *Manager) saveLocked(id string, proposed *Task, create bool) (View, erro
 		if err := proposed.normalize(m.listInterfaces(), true); err != nil {
 			return View{}, err
 		}
+		if err := checkTaskAccount(*proposed, m.accounts); err != nil {
+			return View{}, err
+		}
 	}
 	index := -1
 	desired := make([]Task, 0, len(m.entries)+1)
@@ -250,7 +262,7 @@ func (m *Manager) saveLocked(id string, proposed *Task, create bool) (View, erro
 	} else if index == -1 {
 		return View{}, ErrNotFound
 	}
-	if err := writeTasks(m.opts.Path, desired); err != nil {
+	if err := writeConfig(m.opts.Path, m.accounts, desired); err != nil {
 		return View{}, fmt.Errorf("保存任务失败: %w", err)
 	}
 	if index >= 0 {
@@ -305,6 +317,11 @@ func tasksConflict(a, b Task) bool {
 func (m *Manager) start(task Task) *entry {
 	ctx, cancel := context.WithCancel(m.ctx)
 	e := &entry{task: task, cancel: cancel, done: make(chan struct{}), check: make(chan struct{}, 1)}
+	e.token = m.accountToken(task.Account)
+	e.secrets = task.secrets()
+	if e.token != "" {
+		e.secrets = append(e.secrets, e.token)
+	}
 	e.status = Status{Phase: "disabled", Records: []RecordStatus{}}
 	if task.Enabled {
 		e.status.Phase = "starting"
@@ -329,7 +346,7 @@ func (m *Manager) update(ctx context.Context, e *entry, change func(*Status)) {
 
 func (m *Manager) record(ctx context.Context, e *entry, level, kind, message string) {
 	if ctx.Err() == nil {
-		m.logs.append(e.task.ID, level, kind, message, e.task.secrets())
+		m.logs.append(e.task.ID, level, kind, message, e.secrets)
 	}
 }
 
@@ -344,10 +361,10 @@ func backoff(fails, interval int) time.Duration {
 }
 
 func (m *Manager) run(ctx context.Context, e *entry) {
-	r := &runner{m: m, e: e, task: e.task, applied: make(map[string]string), records: make(map[string]RecordStatus)}
+	r := &runner{m: m, e: e, task: e.task, applied: make(map[string]string), records: make(map[string]RecordStatus), failing: make(map[string]bool)}
 	switch e.task.Provider {
 	case "cloudflare":
-		r.provider = newCloudflareClient(m.opts.CloudflareBase, m.opts.HTTPClient, e.task.Cloudflare)
+		r.provider = newCloudflareClient(m.opts.CloudflareBase, m.opts.HTTPClient, e.token, e.task.Cloudflare)
 	default:
 		r.provider = &webhookProvider{m: m, task: e.task}
 	}
@@ -398,6 +415,7 @@ type runner struct {
 	provider recordProvider
 	applied  map[string]string       // "域名|类型" -> 上次成功写入的 IP
 	records  map[string]RecordStatus // 同上，用于状态展示
+	failing  map[string]bool         // 正处于失败状态的 IP 查询地址，只在状态变化时记日志
 }
 
 func recordType(ip netip.Addr) string {
@@ -421,7 +439,11 @@ func (r *runner) cycle(ctx context.Context, force bool) bool {
 	var failures []string
 	synced, cached, failed := 0, 0, 0
 	for _, version := range r.versions() {
-		ip, err := m.resolver.resolve(ctx, r.task.Source, version)
+		res, err := m.resolver.resolve(ctx, r.task.Source, version)
+		if ctx.Err() == nil {
+			r.noteSources(ctx, version, res)
+		}
+		ip := res.Addr
 		if err != nil {
 			if ctx.Err() != nil {
 				return false
@@ -457,7 +479,7 @@ func (r *runner) cycle(ctx context.Context, force bool) bool {
 				if ctx.Err() != nil {
 					return false
 				}
-				message := redact(fmt.Sprintf("%s %s 更新失败: %v", domain, recordType(ip), err), r.task.secrets())
+				message := redact(fmt.Sprintf("%s %s 更新失败: %v", domain, recordType(ip), err), r.e.secrets)
 				failures = append(failures, message)
 				failed++
 				m.record(ctx, e, "error", "error", message)
@@ -537,7 +559,7 @@ func (r *runner) syncSRV(ctx context.Context, force bool, port uint16) (synced, 
 			if ctx.Err() != nil {
 				return
 			}
-			message := redact(fmt.Sprintf("%s SRV 更新失败: %v", name, err), r.task.secrets())
+			message := redact(fmt.Sprintf("%s SRV 更新失败: %v", name, err), r.e.secrets)
 			failures = append(failures, message)
 			failed++
 			m.record(ctx, e, "error", "error", message)
@@ -554,6 +576,27 @@ func (r *runner) syncSRV(ctx context.Context, force bool, port uint16) (synced, 
 		m.record(ctx, e, "success", "updated", fmt.Sprintf("%s SRV → %s", name, value))
 	}
 	return
+}
+
+// noteSources 记录 HTTP 查询地址的失败与恢复。外部服务随时可能失效或改格式，
+// 只要后面的地址成功就不影响更新，因此记为警告；同一地址持续失败只记第一次。
+func (r *runner) noteSources(ctx context.Context, version string, res resolution) {
+	for _, f := range res.Failures {
+		key := version + "|" + f.URL
+		if r.failing[key] {
+			continue
+		}
+		r.failing[key] = true
+		next := "，已改用下一个地址"
+		if res.Used == "" {
+			next = ""
+		}
+		r.m.record(ctx, r.e, "warn", "source", fmt.Sprintf("%s 查询地址 %s 失败: %v%s", familyName(version), f.URL, f.Err, next))
+	}
+	if key := version + "|" + res.Used; res.Used != "" && r.failing[key] {
+		delete(r.failing, key)
+		r.m.record(ctx, r.e, "info", "source", fmt.Sprintf("%s 查询地址 %s 已恢复", familyName(version), res.Used))
+	}
 }
 
 // observe 记录检测到的 IP，变化时写入 ip_changed 事件。

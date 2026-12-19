@@ -1,6 +1,7 @@
 package ddns
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,23 +28,39 @@ const (
 	maxInterval     = 86400
 )
 
-// 默认的公网 IP 查询地址：均按请求使用的 IP 协议族返回调用方地址。
-var defaultHTTPURLs = []string{
-	"https://api64.ipify.org",
-	"https://icanhazip.com",
-	"https://ifconfig.me/ip",
+// 内置的公网 IP 查询地址，按协议族分开，按顺序尝试，第一个返回合法公网地址的即采用。
+// 均为国内可直连、实测可用的服务，返回纯文本 IP。
+var (
+	defaultIPv4URLs = []string{
+		"https://ipv4.ddnspod.com",
+		"https://ip.3322.net",
+		"https://4.ipw.cn",
+	}
+	defaultIPv6URLs = []string{
+		"https://ipv6.ddnspod.com",
+	}
+)
+
+// DefaultHTTPURLs 返回某个协议族（ipv4 / ipv6）的内置查询地址副本。
+func DefaultHTTPURLs(version string) []string {
+	if version == "ipv6" {
+		return slices.Clone(defaultIPv6URLs)
+	}
+	return slices.Clone(defaultIPv4URLs)
 }
 
 // Task 是持久化的 DDNS 任务。
 type Task struct {
-	ID         string           `json:"id"`
-	Name       string           `json:"name"`
-	Enabled    bool             `json:"enabled"`
-	Provider   string           `json:"provider"`
-	IPVersion  string           `json:"ip_version"`
-	Domains    []string         `json:"domains"`
-	Interval   int              `json:"interval_seconds"`
-	Source     Source           `json:"source"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Enabled   bool     `json:"enabled"`
+	Provider  string   `json:"provider"`
+	IPVersion string   `json:"ip_version"`
+	Domains   []string `json:"domains"`
+	Interval  int      `json:"interval_seconds"`
+	Source    Source   `json:"source"`
+	// Account 是所用 DNS 账号的 ID（Cloudflare 等需要凭据的服务商），凭据保存在账号里。
+	Account    string           `json:"account,omitempty"`
 	Cloudflare CloudflareConfig `json:"cloudflare"`
 	Webhook    WebhookConfig    `json:"webhook"`
 }
@@ -56,10 +73,9 @@ type Source struct {
 }
 
 type CloudflareConfig struct {
-	APIToken *string `json:"api_token,omitempty"`
-	ZoneID   string  `json:"zone_id,omitempty"`
-	TTL      int     `json:"ttl,omitempty"`
-	Proxied  bool    `json:"proxied,omitempty"`
+	ZoneID  string `json:"zone_id,omitempty"`
+	TTL     int    `json:"ttl,omitempty"`
+	Proxied bool   `json:"proxied,omitempty"`
 	// SRVNames 为要同步的 SRV 记录名（如 _http._tcp.home.example.com），仅在来源为 STUN 规则时可用：
 	// 记录目标为任务的第一个域名，端口为 STUN 映射端口（对应 Lucky 用 STUN 变量更新 SRV）。
 	SRVNames []string `json:"srv_names,omitempty"`
@@ -90,16 +106,16 @@ type PublicTask struct {
 	Domains    []string         `json:"domains"`
 	Interval   int              `json:"interval_seconds"`
 	Source     Source           `json:"source"`
+	Account    string           `json:"account,omitempty"`
 	Cloudflare PublicCloudflare `json:"cloudflare"`
 	Webhook    PublicWebhook    `json:"webhook"`
 }
 
 type PublicCloudflare struct {
-	APITokenSet bool     `json:"api_token_set"`
-	ZoneID      string   `json:"zone_id,omitempty"`
-	TTL         int      `json:"ttl,omitempty"`
-	Proxied     bool     `json:"proxied,omitempty"`
-	SRVNames    []string `json:"srv_names,omitempty"`
+	ZoneID   string   `json:"zone_id,omitempty"`
+	TTL      int      `json:"ttl,omitempty"`
+	Proxied  bool     `json:"proxied,omitempty"`
+	SRVNames []string `json:"srv_names,omitempty"`
 }
 
 type PublicWebhook struct {
@@ -119,10 +135,10 @@ type PublicWebhook struct {
 func (t Task) public() PublicTask {
 	p := PublicTask{
 		ID: t.ID, Name: t.Name, Enabled: t.Enabled, Provider: t.Provider, IPVersion: t.IPVersion,
-		Domains: slices.Clone(t.Domains), Interval: t.Interval, Source: t.Source,
+		Domains: slices.Clone(t.Domains), Interval: t.Interval, Source: t.Source, Account: t.Account,
 		Cloudflare: PublicCloudflare{
-			APITokenSet: t.Cloudflare.APIToken != nil, ZoneID: t.Cloudflare.ZoneID,
-			TTL: t.Cloudflare.TTL, Proxied: t.Cloudflare.Proxied, SRVNames: t.Cloudflare.SRVNames,
+			ZoneID: t.Cloudflare.ZoneID,
+			TTL:    t.Cloudflare.TTL, Proxied: t.Cloudflare.Proxied, SRVNames: t.Cloudflare.SRVNames,
 		},
 		Webhook: PublicWebhook{
 			URL: t.Webhook.URL, Method: t.Webhook.Method, Body: t.Webhook.Body,
@@ -146,10 +162,7 @@ func (t Task) public() PublicTask {
 func (t Task) clone() Task {
 	t.Domains = slices.Clone(t.Domains)
 	t.Source.HTTPURLs = slices.Clone(t.Source.HTTPURLs)
-	if t.Cloudflare.APIToken != nil {
-		v := *t.Cloudflare.APIToken
-		t.Cloudflare.APIToken = &v
-	}
+	t.Cloudflare.SRVNames = slices.Clone(t.Cloudflare.SRVNames)
 	if t.Webhook.BearerToken != nil {
 		v := *t.Webhook.BearerToken
 		t.Webhook.BearerToken = &v
@@ -164,12 +177,9 @@ func (t Task) clone() Task {
 	return t
 }
 
-// secrets 返回需要在日志和错误信息中脱敏的全部密文。
+// secrets 返回任务自身需要在日志和错误信息中脱敏的密文（账号凭据由账号提供）。
 func (t Task) secrets() []string {
 	var result []string
-	if t.Cloudflare.APIToken != nil {
-		result = append(result, *t.Cloudflare.APIToken)
-	}
 	if t.Webhook.BearerToken != nil {
 		result = append(result, *t.Webhook.BearerToken)
 	}
@@ -183,9 +193,6 @@ func (t Task) secrets() []string {
 
 // preserveSecrets 在更新未提交密文时保留旧值（语义同 rules.preserveWebhookSecrets）。
 func (t *Task) preserveSecrets(old Task) {
-	if t.Provider == "cloudflare" && old.Provider == "cloudflare" && t.Cloudflare.APIToken == nil {
-		t.Cloudflare.APIToken = old.Cloudflare.APIToken
-	}
 	if t.Provider == "webhook" && old.Provider == "webhook" &&
 		publish.NormalizeWebhookURL(t.Webhook.URL) == old.Webhook.URL {
 		if t.Webhook.BearerToken == nil {
@@ -228,12 +235,17 @@ func (t *Task) normalize(ifaces []NetInterface, checkInterface bool) error {
 	if err := t.normalizeSource(ifaces, checkInterface); err != nil {
 		return err
 	}
+	t.Account = strings.TrimSpace(t.Account)
 	switch t.Provider {
 	case "cloudflare":
 		t.Webhook = WebhookConfig{}
+		if t.Account == "" {
+			return errors.New("请选择 Cloudflare 账号")
+		}
 		return t.normalizeCloudflare()
 	default:
 		t.Cloudflare = CloudflareConfig{}
+		t.Account = ""
 		return t.normalizeWebhook()
 	}
 }
@@ -293,20 +305,6 @@ func (t *Task) normalizeSource(ifaces []NetInterface, checkInterface bool) error
 
 func (t *Task) normalizeCloudflare() error {
 	c := &t.Cloudflare
-	if c.APIToken != nil {
-		token := strings.TrimSpace(*c.APIToken)
-		if token == "" {
-			c.APIToken = nil
-		} else {
-			c.APIToken = &token
-		}
-	}
-	if c.APIToken == nil {
-		return errors.New("Cloudflare 需要填写 API Token")
-	}
-	if len(*c.APIToken) > 512 || !printableToken(*c.APIToken) {
-		return errors.New("Cloudflare API Token 无效")
-	}
 	c.ZoneID = strings.ToLower(strings.TrimSpace(c.ZoneID))
 	if c.ZoneID != "" {
 		if _, err := hex.DecodeString(c.ZoneID); err != nil || len(c.ZoneID) != 32 {
@@ -477,55 +475,138 @@ func validDomain(domain string, allowWildcard bool) bool {
 	return strings.Trim(last, "0123456789") != ""
 }
 
-type persistedTasks struct {
-	Version int    `json:"version"`
-	Tasks   []Task `json:"tasks"`
+const configVersion = 2
+
+// persisted 是配置文件格式（v2）：账号与任务分开保存，任务按 ID 引用账号。
+type persisted struct {
+	Version  int       `json:"version"`
+	Accounts []Account `json:"accounts"`
+	Tasks    []Task    `json:"tasks"`
 }
 
-func readTasks(path string) ([]Task, error) {
-	f, err := os.Open(path)
+// legacyTask 是 v1 的任务格式：Cloudflare API Token 直接存在任务里。
+type legacyTask struct {
+	Task
+	Cloudflare struct {
+		CloudflareConfig
+		APIToken *string `json:"api_token,omitempty"`
+	} `json:"cloudflare"`
+}
+
+type legacyPersisted struct {
+	Version int          `json:"version"`
+	Tasks   []legacyTask `json:"tasks"`
+}
+
+// migrateLegacy 把 v1 任务里的 Token 提取为账号：相同 Token 只建一个账号。
+func migrateLegacy(old []legacyTask) ([]Account, []Task) {
+	var accounts []Account
+	tasks := make([]Task, 0, len(old))
+	for _, item := range old {
+		task := item.Task
+		task.Cloudflare = item.Cloudflare.CloudflareConfig
+		if task.Provider == "cloudflare" && item.Cloudflare.APIToken != nil {
+			token := strings.TrimSpace(*item.Cloudflare.APIToken)
+			i := slices.IndexFunc(accounts, func(a Account) bool { return *a.APIToken == token })
+			if i < 0 {
+				name := "Cloudflare"
+				if len(accounts) > 0 {
+					name = fmt.Sprintf("Cloudflare %d", len(accounts)+1)
+				}
+				accounts = append(accounts, Account{ID: newID(), Name: name, Provider: "cloudflare", APIToken: &token})
+				i = len(accounts) - 1
+			}
+			task.Account = accounts[i].ID
+		}
+		tasks = append(tasks, task)
+	}
+	return accounts, tasks
+}
+
+func validID(id string, seen map[string]bool) bool {
+	if _, err := hex.DecodeString(id); err != nil || len(id) != 24 || id != strings.ToLower(id) || seen[id] {
+		return false
+	}
+	seen[id] = true
+	return true
+}
+
+// readConfig 读取账号与任务；migrated 为 true 表示读到的是 v1 格式，调用方应写回 v2。
+func readConfig(path string) (accounts []Account, tasks []Task, migrated bool, err error) {
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, false, err
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
+	if len(data) > maxConfigBytes {
+		return nil, nil, false, errors.New("DDNS 配置文件过大")
 	}
-	if info.Size() > maxConfigBytes {
-		return nil, errors.New("DDNS 配置文件过大")
+	var peek struct {
+		Version int `json:"version"`
 	}
-	var saved persistedTasks
-	decoder := json.NewDecoder(io.LimitReader(f, maxConfigBytes))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&saved); err != nil {
-		return nil, err
+	if err := json.Unmarshal(data, &peek); err != nil {
+		return nil, nil, false, err
 	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return nil, errors.New("配置文件包含额外数据")
+	switch peek.Version {
+	case 1:
+		var old legacyPersisted
+		if err := decodeStrict(data, &old); err != nil {
+			return nil, nil, false, err
+		}
+		accounts, tasks = migrateLegacy(old.Tasks)
+		migrated = true
+	case configVersion:
+		var saved persisted
+		if err := decodeStrict(data, &saved); err != nil {
+			return nil, nil, false, err
+		}
+		accounts, tasks = saved.Accounts, saved.Tasks
+	default:
+		return nil, nil, false, errors.New("DDNS 配置版本无效")
 	}
-	if saved.Version != 1 || len(saved.Tasks) > maxTasks {
-		return nil, errors.New("配置版本或任务数量无效")
+	if len(tasks) > maxTasks || len(accounts) > maxAccounts {
+		return nil, nil, false, errors.New("DDNS 任务或账号数量超出上限")
 	}
 	ids := make(map[string]bool)
-	for i := range saved.Tasks {
-		task := &saved.Tasks[i]
-		if _, err := hex.DecodeString(task.ID); err != nil || len(task.ID) != 24 ||
-			task.ID != strings.ToLower(task.ID) || ids[task.ID] {
-			return nil, errors.New("配置包含无效或重复的任务 ID")
+	for i := range accounts {
+		account := &accounts[i]
+		if !validID(account.ID, ids) {
+			return nil, nil, false, errors.New("配置包含无效或重复的账号 ID")
 		}
-		ids[task.ID] = true
-		if err := task.normalize(nil, false); err != nil {
-			return nil, fmt.Errorf("任务 %q: %w", task.Name, err)
+		if err := account.normalize(); err != nil {
+			return nil, nil, false, fmt.Errorf("账号 %q: %w", account.Name, err)
 		}
 	}
-	return saved.Tasks, nil
+	for i := range tasks {
+		task := &tasks[i]
+		if !validID(task.ID, ids) {
+			return nil, nil, false, errors.New("配置包含无效或重复的任务 ID")
+		}
+		if err := task.normalize(nil, false); err != nil {
+			return nil, nil, false, fmt.Errorf("任务 %q: %w", task.Name, err)
+		}
+		if err := checkTaskAccount(*task, accounts); err != nil {
+			return nil, nil, false, fmt.Errorf("任务 %q: %w", task.Name, err)
+		}
+	}
+	return accounts, tasks, migrated, nil
 }
 
-func writeTasks(path string, all []Task) error {
+func decodeStrict(data []byte, out any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return errors.New("配置文件包含额外数据")
+	}
+	return nil
+}
+
+func writeConfig(path string, accounts []Account, tasks []Task) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -537,9 +618,15 @@ func writeTasks(path string, all []Task) error {
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 	_ = tmp.Chmod(0600) // Windows 上只影响只读位，失败不致命。
+	if accounts == nil {
+		accounts = []Account{}
+	}
+	if tasks == nil {
+		tasks = []Task{}
+	}
 	encoder := json.NewEncoder(tmp)
 	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(persistedTasks{Version: 1, Tasks: all}); err != nil {
+	if err := encoder.Encode(persisted{Version: configVersion, Accounts: accounts, Tasks: tasks}); err != nil {
 		return err
 	}
 	info, err := tmp.Stat()

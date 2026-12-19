@@ -11,11 +11,13 @@ import (
 
 func ptr[T any](v T) *T { return &v }
 
+const testAccountID = "0123456789abcdef01234567"
+
 func cfTask() Task {
 	return Task{
 		Name: "home", Enabled: true, Provider: "cloudflare", IPVersion: "ipv4",
 		Domains: []string{"Home.Example.com."}, Source: Source{Type: "http"},
-		Cloudflare: CloudflareConfig{APIToken: ptr("cf-secret-token")},
+		Account: testAccountID,
 	}
 }
 
@@ -53,8 +55,7 @@ func TestNormalizeRejectsInvalid(t *testing.T) {
 		"非法字符":      func(t *Task) { t.Domains = []string{"a b.example.com"} },
 		"重复域名":      func(t *Task) { t.Domains = []string{"a.example.com", "A.example.com"} },
 		"域名过多":      func(t *Task) { t.Domains = manyDomains(17) },
-		"无 Token":   func(t *Task) { t.Cloudflare.APIToken = nil },
-		"Token 含空格": func(t *Task) { t.Cloudflare.APIToken = ptr("a b") },
+		"未选账号":      func(t *Task) { t.Account = "" },
 		"Zone 无效":   func(t *Task) { t.Cloudflare.ZoneID = "xyz" },
 		"TTL 无效":    func(t *Task) { t.Cloudflare.TTL = 30 },
 		"来源未知":      func(t *Task) { t.Source.Type = "dns" },
@@ -109,7 +110,7 @@ func TestNormalizeWebhookRequiresHTTPS(t *testing.T) {
 		t.Fatalf("default method: %v %q", err, task.Webhook.Method)
 	}
 	// 提供商之间的配置互不残留。
-	if task.Cloudflare.APIToken != nil {
+	if task.Account != "" || task.Cloudflare.TTL != 0 {
 		t.Fatal("cloudflare config leaked into webhook task")
 	}
 }
@@ -133,20 +134,6 @@ func TestInterfaceSourceMustExist(t *testing.T) {
 }
 
 func TestPreserveSecrets(t *testing.T) {
-	old := cfTask()
-	_ = old.normalize(nil, false)
-	next := cfTask()
-	next.Cloudflare.APIToken = nil
-	next.preserveSecrets(old)
-	if next.Cloudflare.APIToken == nil || *next.Cloudflare.APIToken != "cf-secret-token" {
-		t.Fatal("cloudflare token not preserved")
-	}
-	next.Cloudflare.APIToken = ptr("new")
-	next.preserveSecrets(old)
-	if *next.Cloudflare.APIToken != "new" {
-		t.Fatal("submitted token overwritten")
-	}
-
 	oldHook := hookTask()
 	_ = oldHook.normalize(nil, false)
 	same := hookTask()
@@ -184,8 +171,8 @@ func TestPublicTaskHidesSecrets(t *testing.T) {
 	}
 	cf := cfTask()
 	_ = cf.normalize(nil, false)
-	if !cf.public().Cloudflare.APITokenSet {
-		t.Fatal("api_token_set false")
+	if cf.public().Account != testAccountID {
+		t.Fatal("account missing from public task")
 	}
 }
 
@@ -201,8 +188,13 @@ func TestPersistenceRoundTripAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	account, err := m.CreateAccount(Account{Name: "主账号", Provider: "cloudflare", APIToken: ptr("cf-secret-token")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	cf := cfTask()
 	cf.Enabled = false
+	cf.Account = account.ID
 	cfView, err := m.Create(cf)
 	if err != nil {
 		t.Fatal(err)
@@ -228,15 +220,19 @@ func TestPersistenceRoundTripAndPermissions(t *testing.T) {
 	if len(list) != 2 || list[0].Task.ID != view.Task.ID || list[1].Task.ID != cfView.Task.ID {
 		t.Fatalf("reload mismatch: %+v", list)
 	}
-	if list[0].Status.Phase != "disabled" || !list[1].Task.Cloudflare.APITokenSet {
+	if list[0].Status.Phase != "disabled" || list[1].Task.Account != account.ID {
 		t.Fatalf("unexpected reloaded state: %+v", list)
+	}
+	if accounts := m2.Accounts(); len(accounts) != 1 || accounts[0].Name != "主账号" || !accounts[0].APITokenSet || accounts[0].Tasks != 1 {
+		t.Fatalf("accounts not reloaded: %+v", accounts)
 	}
 }
 
 func TestOpenRejectsCorruptConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ddns.json")
 	for _, body := range []string{
-		`{"version":2,"tasks":[]}`,
+		`{"version":3,"tasks":[]}`,
+		`{"version":2,"accounts":[],"tasks":[{"id":"0123456789abcdef01234567","name":"x","provider":"cloudflare","domains":["a.example.com"],"account":"ffffffffffffffffffffffff"}]}`,
 		`{"version":1,"tasks":[{"id":"zz","name":"x"}]}`,
 		`{"version":1,"tasks":[],"extra":1}`,
 		`{"version":1,"tasks":[]} {}`,

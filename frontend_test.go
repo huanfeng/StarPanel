@@ -17,6 +17,7 @@ var scriptPages = map[string][]string{
 	"rules.js":         {"traversal.html", "forward.html"},
 	"stun-settings.js": {"traversal.html"},
 	"ddns.js":          {"ddns.html"},
+	"ddns-accounts.js": {"ddns.html"},
 	"proxy.js":         {"proxy.html"},
 	"certs.js":         {"certs.html"},
 	"settings.js":      {"settings.html"},

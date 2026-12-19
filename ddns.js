@@ -30,9 +30,10 @@ const logDateFormat = new Intl.DateTimeFormat("zh-CN", {
 let entries = new Map();
 let interfaces = [];
 let stunRules = [];
+let accounts = [];
+let defaultURLs = { ipv4: [], ipv6: [] };
 let token = "";
 let editingID = null;
-let editingTask = null;
 let editorSaving = false;
 let editorTrigger = null;
 let readVersion = 0;
@@ -178,7 +179,7 @@ function sourceText(task, ifaces = interfaces, rules = stunRules) {
       const rule = rules.find((item) => item.id === source.rule_id);
       return "STUN 规则 " + (rule ? rule.name : source.rule_id || "—");
     }
-    case "http": return "HTTP 查询（" + (source.http_urls?.length ?? 0) + " 个地址）";
+    case "http": return source.http_urls?.length ? "HTTP 查询（" + source.http_urls.length + " 个自定义地址）" : "HTTP 查询（内置列表）";
     default: return "—";
   }
 }
@@ -189,7 +190,9 @@ function updateCard(card, entry) {
   const phase = phaseOf(entry);
   const busy = active.has(task.id);
   setText(card.name, task.name);
-  setText(card.provider, providerLabels[task.provider] ?? task.provider);
+  const account = task.account ? accounts.find((item) => item.id === task.account) : null;
+  const providerLabel = providerLabels[task.provider] ?? task.provider;
+  setText(card.provider, providerLabel + (account && account.name !== providerLabel ? " · " + account.name : ""));
   card.phase.className = "status " + (phaseClass[phase] ?? "");
   setText(card.phase, phaseLabels[phase]);
   card.toggle.setAttribute("aria-label", "启用「" + task.name + "」");
@@ -304,6 +307,10 @@ async function refresh() {
     entries = new Map(data.tasks.map((view) => [view.task.id, view]));
     interfaces = Array.isArray(data.interfaces) ? data.interfaces : [];
     stunRules = Array.isArray(data.rules) ? data.rules : [];
+    accounts = Array.isArray(data.accounts) ? data.accounts : [];
+    if (data.default_http_urls) defaultURLs = data.default_http_urls;
+    // 账号标签页（ddns-accounts.js）共用这份数据。
+    document.dispatchEvent(new CustomEvent("ddns:data", { detail: { accounts, tasks: data.tasks } }));
     lastSync = new Date().toLocaleTimeString("zh-CN", { hour12: false });
     setConnection(false);
     updateList();
@@ -514,6 +521,23 @@ function fillRuleOptions(selected) {
   select.value = selected || "";
 }
 
+function fillAccountOptions(selected) {
+  const select = control("cf_account");
+  const usable = accounts.filter((item) => item.provider === "cloudflare");
+  const options = [new Option(usable.length ? "请选择账号" : "还没有账号，请先在「DNS 账号」中添加", "")];
+  for (const item of usable) options.push(new Option(item.name, item.id));
+  if (selected && !usable.some((item) => item.id === selected)) options.push(new Option("（账号已不存在）", selected));
+  select.replaceChildren(...options);
+  // 只有一个账号时新建任务直接选中它。
+  select.value = selected || (usable.length === 1 ? usable[0].id : "");
+}
+
+function updateHTTPPlaceholder() {
+  const version = control("ip_version").value;
+  const list = version === "ipv6" ? defaultURLs.ipv6 : version === "both" ? [...defaultURLs.ipv4, ...defaultURLs.ipv6] : defaultURLs.ipv4;
+  control("http_urls").placeholder = list?.length ? "留空使用内置列表：\n" + list.join("\n") : "留空使用内置列表";
+}
+
 function updateInterfaceHint() {
   const help = byID("interface-help");
   const name = control("source_interface").value;
@@ -573,6 +597,7 @@ function formState() {
   }
   updateInterfaceHint();
   updateRuleHint();
+  updateHTTPPlaceholder();
 }
 
 function populateEditor(task) {
@@ -584,15 +609,13 @@ function populateEditor(task) {
   control("ip_version").value = task?.ip_version ?? "ipv4";
   control("interval_seconds").value = task?.interval_seconds ?? 300;
   control("domains").value = (task?.domains ?? []).join("\n");
-  control("source_type").value = source.type ?? "interface";
+  control("source_type").value = source.type ?? "http";
   fillInterfaceOptions(source.interface ?? "");
   control("http_urls").value = (source.http_urls ?? []).join("\n");
   fillRuleOptions(source.rule_id ?? "");
   control("provider").value = task?.provider ?? "cloudflare";
 
-  control("cf_api_token").value = "";
-  control("cf_api_token").placeholder = cf.api_token_set ? "已设置，留空保留" : "需要 Zone:DNS:Edit 权限";
-  byID("cf-clear-token").hidden = !cf.api_token_set;
+  fillAccountOptions(task?.provider === "cloudflare" ? task.account ?? "" : "");
   control("cf_zone_id").value = cf.zone_id ?? "";
   control("cf_ttl").value = cf.ttl || 1;
   control("cf_proxied").checked = Boolean(cf.proxied);
@@ -624,7 +647,6 @@ function showEditor(task, trigger) {
   editorTrigger = trigger;
   form.reset();
   editingID = task?.id ?? null;
-  editingTask = task ?? null;
   populateEditor(task);
   setText(byID("form-error"), "");
   setText(byID("editor-title"), task ? "编辑任务" : "添加任务");
@@ -637,7 +659,6 @@ function showEditor(task, trigger) {
 
 function closeEditor() {
   editingID = null;
-  editingTask = null;
   editor.close();
   setText(byID("form-error"), "");
   if (editorTrigger?.isConnected && !editorTrigger.closest("[hidden]")) editorTrigger.focus();
@@ -690,7 +711,7 @@ function taskFromForm() {
     if (!source.interface) throw new Error("请选择网卡。");
   } else if (source.type === "http") {
     source.http_urls = lines(control("http_urls").value);
-    if (source.http_urls.length === 0) throw new Error("请至少填写一个 HTTP 查询地址。");
+    if (source.http_urls.length > 8) throw new Error("最多填写 8 个 HTTP 查询地址。");
     if (source.http_urls.some((url) => !httpURL(url))) throw new Error("HTTP 查询地址须为有效的 http(s) URL。");
   } else {
     source.rule_id = control("source_rule").value;
@@ -717,11 +738,8 @@ function taskFromForm() {
       proxied: control("cf_proxied").checked,
       srv_names: control("cf_srv_names").disabled ? [] : control("cf_srv_names").value.split(/[\s,]+/).map((name) => name.trim()).filter(Boolean),
     };
-    const apiToken = control("cf_api_token").value.trim();
-    const hadToken = Boolean(editingTask?.provider === "cloudflare" && editingTask.cloudflare?.api_token_set);
-    if (apiToken) cf.api_token = apiToken;
-    else if (control("cf_clear_token").checked) cf.api_token = "";
-    if (!apiToken && (!hadToken || control("cf_clear_token").checked)) throw new Error("请填写 Cloudflare API Token。");
+    task.account = control("cf_account").value;
+    if (!task.account) throw new Error(accounts.length ? "请选择 Cloudflare 账号。" : "请先在「DNS 账号」标签页添加 Cloudflare 账号。");
     task.cloudflare = cf;
   } else {
     const url = control("wh_url").value.trim();
@@ -801,6 +819,9 @@ byID("empty-action").addEventListener("click", (event) => {
   if (!token) refresh();
   else showEditor(null, event.currentTarget);
 });
+
+// 供 ddns-accounts.js 复用请求与刷新逻辑。
+window.EasyDDNS = { request, refresh, get ready() { return Boolean(token); } };
 
 // 先等功能开关状态：功能关闭时不启动轮询（ui.js 不可用时直接启动）。
 (window.EasyUI?.ready ?? Promise.resolve()).then(() => {

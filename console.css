@@ -881,3 +881,15 @@ html[data-feature-off] .live-pill { display: none; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 @media (max-width: 700px) { .toast-stack { bottom: 12px; right: 16px; } }
+
+/* 动态域名 · DNS 账号 */
+.account-intro { margin: 0; padding: 0 18px 12px; font-size: 13px; }
+.account-table th:first-child { width: 26%; }
+.account-table th:nth-child(2) { width: 14%; }
+.account-table th:nth-child(3) { width: 20%; }
+.account-table th:nth-child(4) { width: 16%; }
+.account-table th:nth-child(5) { width: 24%; }
+.account-name { font-weight: 600; }
+.account-editor form { display: grid; gap: 12px; }
+.account-editor h2 { margin: 0; font-size: 17px; }
+.account-editor .drawer-footer { flex-wrap: wrap; }

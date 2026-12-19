@@ -62,21 +62,21 @@ services:
 
 ## DDNS
 
-打开「DDNS」功能后，在 [DDNS](http://127.0.0.1:8789/ddns) 页创建任务。每个任务包含域名列表、IP 版本（IPv4、IPv6 或两者）、IP 来源和服务商。
+打开「DDNS」功能后，先在 [DDNS](http://127.0.0.1:8789/ddns) 页的「DNS 账号」标签添加服务商账号（目前支持 Cloudflare），再在「任务列表」创建任务。每个任务包含域名列表、IP 版本（IPv4、IPv6 或两者）、IP 来源和服务商，Cloudflare 任务选择一个账号即可，Token 只保存在账号里。账号可点「验证」查看 Token 能管理的域名；修改 Token 后，使用该账号的任务自动重启；被任务使用的账号不能删除。
 
 | IP 来源 | 说明 |
 | --- | --- |
 | 本机网卡 | 读取指定网卡的 IPv4／IPv6 地址，适合有公网 IP 的宽带。私网、CGNAT、链路本地地址会被过滤。 |
-| 外部 HTTP 查询 | 请求多个 IP 查询服务，要求超过半数一致。留空使用内置地址，配置两个来源时须两个都一致。 |
+| 外部 HTTP 查询 | 按顺序请求 IP 查询服务，第一个返回合法公网地址的即采用，不比较各家结果。留空使用内置列表：IPv4 为 `ipv4.ddnspod.com`、`ip.3322.net`、`4.ipw.cn`，IPv6 为 `ipv6.ddnspod.com`。某个地址失败时记一条警告日志（持续失败只记一次，恢复时再记一次）。 |
 | STUN 规则 | 使用某条穿透规则已通过公网验证的映射地址，仅支持 IPv4。 |
 
 | 服务商 | 说明 |
 | --- | --- |
-| Cloudflare | 使用 API Token（需 Zone DNS 编辑权限），自动匹配 Zone，记录不存在时创建，内容、TTL、代理状态无变化则跳过。 |
+| Cloudflare | 使用所选账号的 API Token（需 Zone DNS 编辑权限），自动匹配 Zone，记录不存在时创建，内容、TTL、代理状态无变化则跳过。 |
 | Webhook | 复用 Webhook 请求模板，额外支持 `#{domain}` 和 `#{ip_version}`。每个域名、每种 IP 版本各发送一次。IP 来源为 STUN 规则时还可用 `#{port}`、`#{address}`，端口变化也会重新发送。 |
 | SRV 记录 | Cloudflare 任务的 IP 来源为 STUN 规则时，可填写 SRV 记录名（如 `_minecraft._tcp.mc.example.com`）。记录目标为第一个域名、端口为 STUN 映射端口，端口变化时自动更新。未配公网探针的规则获得映射即采用；配了探针的规则须验证通过。 |
 
-仅在 IP 变化时才调用服务商，失败按指数退避重试。同一域名不能出现在两个启用的 Cloudflare 任务中。数据保存在 `rules.json.ddns.json`。
+仅在 IP 变化时才调用服务商，失败按指数退避重试。同一域名不能出现在两个启用的 Cloudflare 任务中。账号与任务保存在 `rules.json.ddns.json`（权限 0600）；旧版把 Token 存在每个任务里，升级后自动提取为账号，相同 Token 只建一个。
 
 ## Web 反代
 
