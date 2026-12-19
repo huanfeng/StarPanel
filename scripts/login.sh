@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # 测试时快速登录：显示账号，把密码放进剪贴板（不打印），并打开管理页面。
-# 用法：scripts/login.sh [路径]     例：scripts/login.sh traversal
+# 用法：scripts/login.sh [-p] [路径]     默认登录测试实例，-p 登录生产；例：scripts/login.sh traversal
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f deploy/deploy.local.env ] && . deploy/deploy.local.env
 : "${DEPLOY_HOST:?请先配置 deploy/deploy.local.env}"
-DEPLOY_DIR="${DEPLOY_DIR:-docker/easypanel}"
+if [ "${1:-}" = "-p" ]; then shift; DEPLOY_DIR="${DEPLOY_DIR:-docker/easypanel}"
+else DEPLOY_DIR="${DEPLOY_TEST_DIR:-docker/easypanel-test}"; fi
 
 # 监听地址取自远端 compose.override.yaml 里的 -listen 参数
 listen=$(ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && grep -o -- '-listen, *\"[^\"]*\"' compose.override.yaml | sed 's/.*\"\(.*\)\"/\1/'")

@@ -308,12 +308,15 @@ go vet ./...
 目标机拉取 Go 基础镜像很慢时，用本机交叉编译 + 预编译镜像的方式更新：
 
 ```bash
-cp deploy/deploy.local.env.example deploy/deploy.local.env   # 填写 DEPLOY_HOST（SSH 免密）
-scripts/deploy.sh        # 编译、上传、重建容器、健康检查；失败自动回滚到上一版
+cp deploy/deploy.local.env.example deploy/deploy.local.env   # 填写 DEPLOY_HOST（SSH 免密）、DEPLOY_TEST_LISTEN
+scripts/deploy.sh        # 部署到测试实例：编译、上传、重建容器、健康检查；失败自动回滚到上一版
 scripts/deploy.sh -t     # 先跑 go test
 scripts/deploy.sh -n     # 演练：只上传，不重启
+scripts/deploy.sh -p -t  # 测试实例验证通过后，再更新正在使用的生产实例
 ```
 
-远端目录需已有 `compose.yaml`、`.env`、`.secrets/` 与用于覆盖监听地址的 `compose.override.yaml`；脚本只替换二进制和 `deploy/Dockerfile.prebuilt`，不会改动这些本地配置和数据卷。
+默认目标是测试实例（`DEPLOY_TEST_DIR`，默认 `docker/easypanel-test`），只有加 `-p` 才会重启生产实例（`DEPLOY_DIR`）。测试实例首次部署时自动初始化：复制生产的 `compose.yaml`、`.env`、`.secrets/`，生成监听 `DEPLOY_TEST_LISTEN` 的 `compose.override.yaml`。它的 compose 项目名、容器和数据卷都独立，从空数据开始，不会和生产的规则或 DDNS 任务互相影响。两个实例都使用 host 网络，所以在测试实例里建穿透规则时，监听端口不要和生产重复。
 
-测试时可用 `scripts/login.sh [页面]` 快速登录：它显示账号，把密码放进剪贴板（不会打印），并打开管理页面（取的是 `.secrets` 里的初始账号密码，在网页改过后以你设置的为准）；登录页勾选「保持登录」后，一段时间内无需重复输入。
+生产目录需已有 `compose.yaml`、`.env`、`.secrets/` 与用于覆盖监听地址的 `compose.override.yaml`；脚本只替换二进制和 `deploy/Dockerfile.prebuilt`，不会改动这些本地配置和数据卷。
+
+测试时可用 `scripts/login.sh [页面]` 快速登录测试实例（`scripts/login.sh -p [页面]` 登录生产）：它显示账号，把密码放进剪贴板（不会打印），并打开管理页面（取的是 `.secrets` 里的初始账号密码，在网页改过后以你设置的为准）；登录页勾选「保持登录」后，一段时间内无需重复输入。
