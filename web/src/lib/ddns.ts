@@ -14,7 +14,7 @@ export interface Task {
   ip_version: IPVersion
   domains: string[]
   interval_seconds: number
-  source: { type: SourceType; interface?: string; http_urls?: string[]; rule_id?: string }
+  source: { type: SourceType; interface?: string; pick?: '' | 'index' | 'match'; index?: number; match?: string[]; http_urls?: string[]; rule_id?: string }
   account?: string
   cloudflare: { zone_id?: string; ttl?: number; proxied?: boolean; srv_names?: string[] }
   webhook: {
@@ -75,7 +75,7 @@ export interface DDNSData {
   csrf: string
   tasks: TaskView[]
   accounts: Account[]
-  interfaces: { name: string; addresses: string[] | null }[]
+  interfaces: NetInterface[]
   rules: StunRuleRef[]
   default_http_urls?: { ipv4: string[]; ipv6: string[] }
   disabled?: boolean
@@ -107,6 +107,8 @@ export function sourceText(task: Task, rules: StunRuleRef[]): string {
   const s = task.source ?? {}
   switch (s.type) {
     case 'interface':
+      if (s.pick === 'index') return `网卡 ${s.interface || '—'} · 第 ${s.index} 个地址`
+      if (s.pick === 'match') return `网卡 ${s.interface || '—'} · 匹配 ${(s.match ?? []).join('、')}`
       return `网卡 ${s.interface || '—'}`
     case 'rule': {
       const r = rules.find((x) => x.id === s.rule_id)
@@ -117,6 +119,77 @@ export function sourceText(task: Task, rules: StunRuleRef[]): string {
     default:
       return '—'
   }
+}
+
+export type Family = 'ipv4' | 'ipv6'
+export interface Candidate {
+  address: string
+  flag?: string
+}
+export interface NetInterface {
+  name: string
+  addresses: string[] | null
+  flags?: Record<string, string>
+  /** 各协议族可发布的公网地址,已按选择顺序排列 */
+  candidates?: Partial<Record<Family, Candidate[] | null>>
+}
+export const FLAG_LABELS: Record<string, string> = { temporary: '临时地址', deprecated: '已弃用' }
+export type Pick = 'smart' | 'index' | 'match'
+export const MAX_PICK_INDEX = 16
+
+/** 解析 IPv4/IPv6 文本为字节数组;不合法返回 null。 */
+function ipBytes(text: string): number[] | null {
+  if (!text.includes(':')) {
+    const parts = text.split('.')
+    if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)) return null
+    return parts.map(Number)
+  }
+  if (text.includes('%') || (text.match(/::/g) ?? []).length > 1) return null
+  const [head, tail] = text.includes('::') ? text.split('::') : [text, undefined]
+  const groups = (s: string | undefined) => (s ? s.split(':') : [])
+  const h = groups(head)
+  const t = groups(tail)
+  const fill = tail === undefined ? 0 : 8 - h.length - t.length
+  if (fill < 0 || (tail === undefined && h.length !== 8)) return null
+  const all = [...h, ...Array(fill).fill('0'), ...t]
+  if (!all.every((g) => /^[0-9a-fA-F]{1,4}$/.test(g))) return null
+  return all.flatMap((g) => [parseInt(g, 16) >> 8, parseInt(g, 16) & 255])
+}
+
+/** 地址匹配规则:网段(CIDR)、单个地址,或 IPv6 接口 ID(后 64 位,如 ::1234)。规则与后端一致。 */
+export function parsePattern(text: string): { family: Family; test: (addr: string) => boolean } | null {
+  const [base, bitsText, extra] = text.trim().split('/')
+  if (extra !== undefined || !base) return null
+  const bytes = ipBytes(base)
+  if (!bytes) return null
+  const family: Family = bytes.length === 4 ? 'ipv4' : 'ipv6'
+  const max = bytes.length * 8
+  const suffix = bitsText === undefined && family === 'ipv6' && bytes.slice(0, 8).every((b) => b === 0)
+  if (suffix && bytes.every((b) => b === 0)) return null
+  const bits = bitsText === undefined ? max : /^\d{1,3}$/.test(bitsText) ? Number(bitsText) : -1
+  if (bits < 0 || bits > max) return null
+  const test = (addr: string) => {
+    const a = ipBytes(addr)
+    if (!a || a.length !== bytes.length) return false
+    if (suffix) return a.slice(8).every((b, i) => b === bytes[8 + i])
+    for (let i = 0; i < bits; i++) {
+      const mask = 128 >> (i % 8)
+      if ((a[i >> 3]! & mask) !== (bytes[i >> 3]! & mask)) return false
+    }
+    return true
+  }
+  return { family, test }
+}
+
+/** 按任务的选择方式,算出某协议族会采用的候选序号(从 0 开始);没有可用地址返回 -1。 */
+export function pickedIndex(list: Candidate[], pick: Pick, index: number, match: string[], family: Family): number {
+  if (list.length === 0) return -1
+  if (pick === 'index') return index >= 1 && index <= list.length ? index - 1 : -1
+  if (pick === 'match') {
+    const patterns = match.map(parsePattern).filter((p) => p && p.family === family)
+    if (patterns.length) return list.findIndex((c) => patterns.some((p) => p!.test(c.address)))
+  }
+  return 0
 }
 
 export const stripPrefix = (a: string) => String(a).replace(/\/\d+$/, '')
@@ -132,6 +205,9 @@ export interface Draft {
   domains: string
   source_type: SourceType
   source_interface: string
+  source_pick: Pick
+  source_index: string
+  source_match: string
   http_urls: string
   source_rule: string
   provider: Provider
@@ -168,6 +244,9 @@ export function draftFrom(task: Task | null, accounts: Account[]): Draft {
     domains: (task?.domains ?? []).join('\n'),
     source_type: s?.type ?? 'http',
     source_interface: s?.interface ?? '',
+    source_pick: s?.pick || 'smart',
+    source_index: String(s?.index || 1),
+    source_match: (s?.match ?? []).join('\n'),
     http_urls: (s?.http_urls ?? []).join('\n'),
     source_rule: s?.rule_id ?? '',
     provider: task?.provider ?? 'cloudflare',
@@ -221,10 +300,23 @@ export function taskFromDraft(d: Draft, id: string | null, hasAccounts: boolean)
   const interval = Number(d.interval_seconds)
   if (!Number.isInteger(interval) || interval < 30 || interval > 86400) throw new Error('检查间隔须为 30 到 86400 秒。')
 
-  const source = { type: d.source_type, interface: '', http_urls: [] as string[], rule_id: '' }
+  const source: Task['source'] = { type: d.source_type, interface: '', http_urls: [] as string[], rule_id: '' }
   if (source.type === 'interface') {
     source.interface = d.source_interface
     if (!source.interface) throw new Error('请选择网卡。')
+    if (d.source_pick === 'index') {
+      const index = Number(d.source_index)
+      if (!Number.isInteger(index) || index < 1 || index > MAX_PICK_INDEX) throw new Error(`地址序号须为 1 到 ${MAX_PICK_INDEX} 的整数。`)
+      source.pick = 'index'
+      source.index = index
+    } else if (d.source_pick === 'match') {
+      const match = lines(d.source_match)
+      if (match.length === 0 || match.length > 8) throw new Error('请填写 1 到 8 条地址匹配规则。')
+      const bad = match.find((m) => !parsePattern(m))
+      if (bad) throw new Error(`地址匹配规则不正确:${bad}`)
+      source.pick = 'match'
+      source.match = match
+    }
   } else if (source.type === 'http') {
     source.http_urls = lines(d.http_urls)
     if (source.http_urls.length > 8) throw new Error('最多填写 8 个 HTTP 查询地址。')

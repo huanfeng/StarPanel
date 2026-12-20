@@ -2,12 +2,16 @@ package ddns
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,6 +20,108 @@ import (
 type NetInterface struct {
 	Name      string   `json:"name"`
 	Addresses []string `json:"addresses"`
+	// Flags 标出不宜发布的 IPv6 地址：temporary（隐私扩展临时地址）、deprecated（已弃用）、
+	// tentative（重复地址检测中）、dadfailed（地址冲突）。目前只在 Linux 上读取。
+	Flags map[string]string `json:"flags,omitempty"`
+	// Candidates 是各协议族可发布的公网地址，按选择顺序排列（界面据此显示序号）。
+	Candidates map[string][]Candidate `json:"candidates,omitempty"`
+}
+
+// Candidate 是网卡上一个可发布的公网地址。
+type Candidate struct {
+	Address string `json:"address"`
+	Flag    string `json:"flag,omitempty"`
+}
+
+// addrRank 决定同一网卡多个地址的优先级：稳定地址优先，其次临时地址，最后已弃用地址；
+// 检测中或冲突的地址不可用（返回 -1）。
+func addrRank(flag string) int {
+	switch flag {
+	case "":
+		return 0
+	case "temporary":
+		return 1
+	case "deprecated":
+		return 2
+	default:
+		return -1
+	}
+}
+
+// candidates 返回网卡上某协议族的公网地址，按优先级、再按地址数值排序，
+// 使同样的地址集合每次都得到同样的顺序，不受系统列出顺序影响。
+func (i NetInterface) candidates(version string) []Candidate {
+	type ranked struct {
+		addr netip.Addr
+		flag string
+		rank int
+	}
+	var list []ranked
+	for _, text := range i.Addresses {
+		addr, err := parseIPText(text)
+		if err != nil || !usableIP(addr, version) || slices.ContainsFunc(list, func(r ranked) bool { return r.addr == addr }) {
+			continue
+		}
+		flag := i.Flags[addr.String()]
+		if rank := addrRank(flag); rank >= 0 {
+			list = append(list, ranked{addr, flag, rank})
+		}
+	}
+	slices.SortStableFunc(list, func(a, b ranked) int {
+		if a.rank != b.rank {
+			return a.rank - b.rank
+		}
+		return a.addr.Compare(b.addr)
+	})
+	result := make([]Candidate, len(list))
+	for n, r := range list {
+		result[n] = Candidate{r.addr.String(), r.flag}
+	}
+	return result
+}
+
+// ipv6Flags 读取 Linux 的 /proc/net/if_inet6，返回 网卡 → 地址 → 标志。其他系统返回 nil。
+// 每行格式：地址(32 位十六进制) 网卡序号 前缀长度 范围 标志 网卡名。
+func ipv6Flags() map[string]map[string]string {
+	data, err := os.ReadFile("/proc/net/if_inet6")
+	if err != nil {
+		return nil
+	}
+	return parseIfInet6(string(data))
+}
+
+func parseIfInet6(data string) map[string]map[string]string {
+	result := map[string]map[string]string{}
+	for _, line := range strings.Split(data, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 6 || len(fields[0]) != 32 {
+			continue
+		}
+		raw, err1 := hex.DecodeString(fields[0])
+		bits, err2 := strconv.ParseUint(fields[4], 16, 32)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		flag := ""
+		switch {
+		case bits&0x08 != 0:
+			flag = "dadfailed"
+		case bits&0x40 != 0:
+			flag = "tentative"
+		case bits&0x20 != 0:
+			flag = "deprecated"
+		case bits&0x01 != 0:
+			flag = "temporary"
+		}
+		if flag == "" {
+			continue
+		}
+		if result[fields[5]] == nil {
+			result[fields[5]] = map[string]string{}
+		}
+		result[fields[5]][netip.AddrFrom16([16]byte(raw)).String()] = flag
+	}
+	return result
 }
 
 // RuleEndpoint 是一条 STUN 规则当前的公网映射。Address 为 "ip:port"。
@@ -32,19 +138,21 @@ type RuleEndpoint struct {
 // SystemInterfaces 列出本机已启用网卡的 IPv4 与 IPv6 地址。
 func SystemInterfaces() []NetInterface {
 	result := make([]NetInterface, 0)
+	flags := ipv6Flags()
 	all, _ := net.Interfaces()
 	for _, iface := range all {
 		if iface.Flags&net.FlagUp == 0 {
 			continue
 		}
 		addrs, _ := iface.Addrs()
-		item := NetInterface{Name: iface.Name}
+		item := NetInterface{Name: iface.Name, Flags: flags[iface.Name]}
 		for _, addr := range addrs {
 			if prefix, err := netip.ParsePrefix(addr.String()); err == nil {
 				item.Addresses = append(item.Addresses, prefix.Addr().String())
 			}
 		}
 		if len(item.Addresses) != 0 {
+			item.Candidates = map[string][]Candidate{"ipv4": item.candidates("ipv4"), "ipv6": item.candidates("ipv6")}
 			result = append(result, item)
 		}
 	}
@@ -95,7 +203,7 @@ type resolution struct {
 func (r sourceResolver) resolve(ctx context.Context, src Source, version string) (resolution, error) {
 	switch src.Type {
 	case "interface":
-		addr, err := r.fromInterface(src.Interface, version)
+		addr, err := r.fromInterface(src, version)
 		return resolution{Addr: addr}, err
 	case "rule":
 		addr, err := r.fromRule(src.RuleID, version)
@@ -117,22 +225,91 @@ func familyName(version string) string {
 	return "IPv4"
 }
 
-func (r sourceResolver) fromInterface(name, version string) (netip.Addr, error) {
+func (r sourceResolver) fromInterface(src Source, version string) (netip.Addr, error) {
 	if r.interfaces == nil {
 		return netip.Addr{}, errors.New("无法读取本机网卡")
 	}
+	name := src.Interface
 	for _, iface := range r.interfaces() {
 		if iface.Name != name {
 			continue
 		}
-		for _, text := range iface.Addresses {
-			if addr, err := parseIPText(text); err == nil && usableIP(addr, version) {
-				return addr, nil
-			}
+		list := iface.candidates(version)
+		if len(list) == 0 {
+			return netip.Addr{}, fmt.Errorf("网卡 %s 没有可用的公网 %s 地址", name, familyName(version))
 		}
-		return netip.Addr{}, fmt.Errorf("网卡 %s 没有可用的公网 %s 地址", name, familyName(version))
+		switch src.Pick {
+		case "index":
+			if src.Index > len(list) {
+				return netip.Addr{}, fmt.Errorf("网卡 %s 只有 %d 个公网 %s 地址，没有第 %d 个", name, len(list), familyName(version), src.Index)
+			}
+			return netip.MustParseAddr(list[src.Index-1].Address), nil
+		case "match":
+			patterns := matchPatterns(src.Match, version)
+			if len(patterns) == 0 {
+				// 同时更新 IPv4 和 IPv6 的任务可能只为一个协议族写了匹配规则，另一个按智能选择
+				break
+			}
+			for _, c := range list {
+				addr := netip.MustParseAddr(c.Address)
+				if slices.ContainsFunc(patterns, func(p addrPattern) bool { return p.matches(addr) }) {
+					return addr, nil
+				}
+			}
+			return netip.Addr{}, fmt.Errorf("网卡 %s 没有与 %s 匹配的公网 %s 地址", name, strings.Join(src.Match, "、"), familyName(version))
+		}
+		return netip.MustParseAddr(list[0].Address), nil
 	}
 	return netip.Addr{}, fmt.Errorf("本机不存在网卡 %q", name)
+}
+
+// addrPattern 是一条地址匹配规则：网段（CIDR 或单个地址），或 IPv6 接口 ID（后 64 位，如 ::1234）。
+type addrPattern struct {
+	prefix netip.Prefix
+	suffix bool
+}
+
+func parsePattern(text string) (addrPattern, error) {
+	text = strings.TrimSpace(text)
+	if prefix, err := netip.ParsePrefix(text); err == nil && prefix.Addr().Zone() == "" {
+		return addrPattern{prefix: prefix.Masked()}, nil
+	}
+	addr, err := netip.ParseAddr(text)
+	if err != nil || addr.Zone() != "" || addr.IsUnspecified() {
+		return addrPattern{}, fmt.Errorf("无效的地址匹配规则 %q：请填写网段（如 2001:db8::/32）、地址或 IPv6 接口 ID（如 ::1234）", text)
+	}
+	addr = addr.Unmap()
+	raw := addr.As16()
+	if addr.Is6() && [8]byte(raw[:8]) == [8]byte{} {
+		return addrPattern{prefix: netip.PrefixFrom(addr, 128), suffix: true}, nil
+	}
+	return addrPattern{prefix: netip.PrefixFrom(addr, addr.BitLen())}, nil
+}
+
+func (p addrPattern) family() string {
+	if p.prefix.Addr().Is4() {
+		return "ipv4"
+	}
+	return "ipv6"
+}
+
+func (p addrPattern) matches(addr netip.Addr) bool {
+	if !p.suffix {
+		return p.prefix.Contains(addr)
+	}
+	want, got := p.prefix.Addr().As16(), addr.As16()
+	return addr.Is6() && [8]byte(want[8:]) == [8]byte(got[8:])
+}
+
+// matchPatterns 返回适用于该协议族的匹配规则；规则已在保存时校验过。
+func matchPatterns(texts []string, version string) []addrPattern {
+	var result []addrPattern
+	for _, text := range texts {
+		if p, err := parsePattern(text); err == nil && p.family() == version {
+			result = append(result, p)
+		}
+	}
+	return result
 }
 
 // port 返回规则来源当前的映射端口；其它来源没有端口，返回 0。

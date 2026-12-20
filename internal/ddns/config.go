@@ -66,10 +66,15 @@ type Task struct {
 }
 
 type Source struct {
-	Type      string   `json:"type"`
-	Interface string   `json:"interface,omitempty"`
-	HTTPURLs  []string `json:"http_urls,omitempty"`
-	RuleID    string   `json:"rule_id,omitempty"`
+	Type      string `json:"type"`
+	Interface string `json:"interface,omitempty"`
+	// Pick 是网卡有多个公网地址时的选择方式：空为智能选择（稳定地址优先），
+	// index 取第 Index 个（从 1 开始，顺序同智能选择），match 取第一个匹配 Match 的地址。
+	Pick     string   `json:"pick,omitempty"`
+	Index    int      `json:"index,omitempty"`
+	Match    []string `json:"match,omitempty"`
+	HTTPURLs []string `json:"http_urls,omitempty"`
+	RuleID   string   `json:"rule_id,omitempty"`
 }
 
 type CloudflareConfig struct {
@@ -250,6 +255,47 @@ func (t *Task) normalize(ifaces []NetInterface, checkInterface bool) error {
 	}
 }
 
+// MaxPickIndex 和 MaxMatchPatterns 限制网卡地址选择的配置规模。
+const (
+	MaxPickIndex     = 16
+	MaxMatchPatterns = 8
+)
+
+func (s *Source) normalizePick() error {
+	s.Pick = strings.ToLower(strings.TrimSpace(s.Pick))
+	if s.Pick == "smart" {
+		s.Pick = ""
+	}
+	match := make([]string, 0, len(s.Match))
+	for _, raw := range s.Match {
+		if raw = strings.TrimSpace(raw); raw != "" && !slices.Contains(match, raw) {
+			match = append(match, raw)
+		}
+	}
+	switch s.Pick {
+	case "":
+		s.Index, s.Match = 0, nil
+	case "index":
+		if s.Index < 1 || s.Index > MaxPickIndex {
+			return fmt.Errorf("地址序号须为 1 到 %d", MaxPickIndex)
+		}
+		s.Match = nil
+	case "match":
+		if len(match) == 0 || len(match) > MaxMatchPatterns {
+			return fmt.Errorf("请填写 1 到 %d 条地址匹配规则", MaxMatchPatterns)
+		}
+		for _, raw := range match {
+			if _, err := parsePattern(raw); err != nil {
+				return err
+			}
+		}
+		s.Index, s.Match = 0, match
+	default:
+		return errors.New("地址选择方式必须为智能、按序号或按匹配规则")
+	}
+	return nil
+}
+
 func (t *Task) normalizeSource(ifaces []NetInterface, checkInterface bool) error {
 	s := &t.Source
 	s.Type = strings.ToLower(strings.TrimSpace(s.Type))
@@ -267,6 +313,9 @@ func (t *Task) normalizeSource(ifaces []NetInterface, checkInterface bool) error
 			return fmt.Errorf("本机不存在网卡 %q", s.Interface)
 		}
 		s.HTTPURLs, s.RuleID = nil, ""
+		if err := s.normalizePick(); err != nil {
+			return err
+		}
 	case "rule":
 		if s.RuleID == "" {
 			return errors.New("规则来源需要选择规则")
@@ -275,6 +324,7 @@ func (t *Task) normalizeSource(ifaces []NetInterface, checkInterface bool) error
 			return errors.New("规则来源（STUN 映射）仅支持 IPv4")
 		}
 		s.HTTPURLs, s.Interface = nil, ""
+		s.Pick, s.Index, s.Match = "", 0, nil
 	case "http":
 		urls := make([]string, 0, len(s.HTTPURLs))
 		for _, raw := range s.HTTPURLs {
@@ -297,6 +347,7 @@ func (t *Task) normalizeSource(ifaces []NetInterface, checkInterface bool) error
 		}
 		s.HTTPURLs = urls
 		s.Interface, s.RuleID = "", ""
+		s.Pick, s.Index, s.Match = "", 0, nil
 	default:
 		return errors.New("IP 来源必须为 interface、http 或 rule")
 	}

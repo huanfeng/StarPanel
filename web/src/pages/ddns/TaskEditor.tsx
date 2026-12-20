@@ -4,7 +4,20 @@ import { toast } from 'sonner'
 import { Button, DISCARD_CONFIRM, Dialog, Field, Input, Select, Textarea, cn, useConfirm } from '@star/ui'
 import { Check, Section } from '../../components/common'
 import { api } from '../../lib/api'
-import { draftFrom, isV6, stripPrefix, taskFromDraft, type DDNSData, type Draft, type TaskView } from '../../lib/ddns'
+import {
+  FLAG_LABELS,
+  MAX_PICK_INDEX,
+  draftFrom,
+  pickedIndex,
+  stripPrefix,
+  taskFromDraft,
+  type DDNSData,
+  type Draft,
+  type Family,
+  type NetInterface,
+  type Pick,
+  type TaskView,
+} from '../../lib/ddns'
 
 const Code = ({ children }: { children: ReactNode }) => <code className="rounded bg-surface-2 px-1 font-mono text-[12px]">{children}</code>
 function Row({ children, className }: { children: ReactNode; className?: string }) {
@@ -82,16 +95,8 @@ export function TaskEditor({
   if (d.account && !usable.some((a) => a.id === d.account)) accountOptions.push({ value: d.account, label: '(账号已不存在)' })
 
   const iface = data.interfaces.find((i) => i.name === d.source_interface)
-  let ifaceHint = data.interfaces.length ? '选择用于读取公网地址的网卡。' : '没有发现可用网卡。'
-  if (iface) {
-    const all = (iface.addresses ?? []).map(stripPrefix)
-    const v4 = all.filter((a) => !isV6(a))
-    const v6 = all.filter(isV6)
-    const parts = []
-    if (d.ip_version !== 'ipv6') parts.push(v4.length ? `IPv4:${v4.join('、')}` : '该网卡没有 IPv4 地址')
-    if (d.ip_version !== 'ipv4') parts.push(v6.length ? `IPv6:${v6.join('、')}` : '该网卡没有 IPv6 地址')
-    ifaceHint = `${parts.join(';')}。`
-  }
+  const ifaceHint = data.interfaces.length ? '选择用于读取公网地址的网卡。' : '没有发现可用网卡。'
+  const families: Family[] = d.ip_version === 'both' ? ['ipv4', 'ipv6'] : [d.ip_version]
   const rule = data.rules.find((r) => r.id === d.source_rule)
   const ruleHint =
     (rule
@@ -177,12 +182,48 @@ export function TaskEditor({
                 <Select value={d.source_interface} onValueChange={(x) => set('source_interface', x)} options={ifaceOptions} placeholder="请选择网卡" />
               </Field>
             )}
+            {d.source_type === 'interface' && (
+              <Field label="地址选择" hint={PICK_HINTS[d.source_pick]}>
+                <Select
+                  value={d.source_pick}
+                  onValueChange={(x) => set('source_pick', x as Pick)}
+                  options={[
+                    { value: 'smart', label: '智能选择' },
+                    { value: 'index', label: '按序号' },
+                    { value: 'match', label: '按前缀/后缀匹配' },
+                  ]}
+                />
+              </Field>
+            )}
             {d.source_type === 'rule' && (
               <Field label="STUN 规则" hint={ruleHint}>
                 <Select value={d.source_rule} onValueChange={(x) => set('source_rule', x)} options={ruleOptions} placeholder="请选择规则" />
               </Field>
             )}
           </Row>
+          {d.source_type === 'interface' && d.source_pick === 'index' && (
+            <Field label="地址序号" hint="按下方列表的序号;同时更新 IPv4 和 IPv6 时,两种地址各取这个序号。">
+              <Input {...text('source_index')} type="number" min={1} max={MAX_PICK_INDEX} className="max-w-32" />
+            </Field>
+          )}
+          {d.source_type === 'interface' && d.source_pick === 'match' && (
+            <Field
+              label="匹配规则"
+              hint="每行一条,取第一个匹配的地址:网段如 2001:db8::/32、203.0.113.0/24,单个地址,或 IPv6 接口 ID(后 64 位)如 ::1234——前缀变化后仍能选中同一台设备。某种 IP 没有对应规则时按智能选择。"
+            >
+              <Textarea
+                {...text('source_match')}
+                rows={2}
+                spellCheck={false}
+                autoCapitalize="off"
+                className="font-mono text-[13px]"
+                placeholder={'::1234\n203.0.113.0/24'}
+              />
+            </Field>
+          )}
+          {d.source_type === 'interface' && iface && (
+            <CandidateList iface={iface} families={families} pick={d.source_pick} index={Number(d.source_index)} match={d.source_match} />
+          )}
           {d.source_type === 'http' && (
             <Field
               label="查询地址"
@@ -357,5 +398,47 @@ export function TaskEditor({
       </form>
       {confirmNode}
     </Dialog>
+  )
+}
+
+const PICK_HINTS: Record<Pick, string> = {
+  smart: '优先长期稳定的地址,避开 IPv6 临时(隐私扩展)和已弃用的地址;多个时按固定顺序取第一个。',
+  index: '取下方列表中的第 N 个地址。网卡地址增减后序号可能对应到其他地址。',
+  match: '取第一个符合规则的地址,适合固定后缀的 IPv6。',
+}
+
+/** 网卡上可发布的公网地址,按选择顺序编号,并标出按当前设置会采用哪一个。 */
+function CandidateList({ iface, families, pick, index, match }: { iface: NetInterface; families: Family[]; pick: Pick; index: number; match: string }) {
+  const patterns = match
+    .split(/\r?\n/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+  return (
+    <div className="grid gap-3 rounded-lg border border-border bg-surface-2/50 p-3 text-xs sm:grid-cols-2">
+      {families.map((family) => {
+        const list = iface.candidates?.[family] ?? []
+        const chosen = pickedIndex(list, pick, index, patterns, family)
+        return (
+          <div key={family} className="min-w-0">
+            <div className="mb-1.5 font-medium text-muted">{family === 'ipv4' ? 'IPv4' : 'IPv6'} 公网地址</div>
+            {list.length === 0 ? (
+              <div className="text-muted">该网卡没有可发布的公网 {family === 'ipv4' ? 'IPv4' : 'IPv6'} 地址</div>
+            ) : (
+              <ol className="grid gap-1">
+                {list.map((c, i) => (
+                  <li key={c.address} className={cn('flex min-w-0 items-center gap-2', i === chosen ? 'text-success' : 'text-text')}>
+                    <span className="w-4 shrink-0 text-right font-mono text-muted">{i + 1}</span>
+                    <span className="truncate font-mono">{stripPrefix(c.address)}</span>
+                    {c.flag && <span className="shrink-0 rounded bg-warning-soft px-1 text-warning">{FLAG_LABELS[c.flag] ?? c.flag}</span>}
+                    {i === chosen && <span className="shrink-0 rounded bg-success-soft px-1">将采用</span>}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {list.length > 0 && chosen < 0 && <div className="mt-1 text-danger">按当前设置没有匹配的地址,任务会报错且不更新记录</div>}
+          </div>
+        )
+      })}
+    </div>
   )
 }
