@@ -413,6 +413,7 @@ func (a *webApp) routes() http.Handler {
 		_ = json.NewEncoder(w).Encode(snapshot)
 	})
 	a.diagnosticAPIRoutes(mux)
+	a.diagnosticToolRoutes(mux)
 	if a.features != nil {
 		a.featureRoutes(mux)
 	}

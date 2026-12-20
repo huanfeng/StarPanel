@@ -247,3 +247,10 @@ func newHTTPFetcher(client *http.Client) func(context.Context, string, string) (
 		return string(data), nil
 	}
 }
+
+// PublicIP 按内置的查询地址列表获取本机出口的公网 IP（网络诊断用），返回采用的查询地址。
+func PublicIP(ctx context.Context, version string) (netip.Addr, string, error) {
+	r := sourceResolver{fetch: newHTTPFetcher(nil)}
+	addr, _, used, err := r.fromHTTP(ctx, DefaultHTTPURLs(version), version)
+	return addr, used, err
+}

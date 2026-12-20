@@ -13,7 +13,7 @@ import RulesPage from './pages/rules/RulesPage'
 import DdnsPage from './pages/ddns/DdnsPage'
 import ProxyPage from './pages/ProxyPage'
 import CertsPage from './pages/CertsPage'
-import DiagnosticsPage from './pages/DiagnosticsPage'
+import DiagnosticsPage from './pages/diagnostics/DiagnosticsPage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
