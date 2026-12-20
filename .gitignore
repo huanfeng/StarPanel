@@ -18,9 +18,9 @@
 /rules.json.acme/
 /rules.json.acme.json
 /rules.json.sessions.key
-/deploy/deploy.local.env
 /deploy/starpanel
 /deploy/starpanel.*
 /deploy/ca-certificates.crt
 /deploy/rootfs/
 /rules.json.webhook.json
+/.local/

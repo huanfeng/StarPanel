@@ -1,0 +1,21 @@
+# https://editorconfig.org 编辑器通用格式约定;代码的具体格式由 gofmt(Go)与 Prettier(web-next)决定
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.go]
+indent_style = tab
+indent_size = 4
+
+[{Makefile,go.mod,go.sum}]
+indent_style = tab
+
+[*.md]
+# Markdown 里行尾两个空格表示换行
+trim_trailing_whitespace = false

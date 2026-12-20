@@ -1,1 +1,8 @@
-*.sh text eol=lf
+# 统一用 LF 换行，避免不同系统提交时出现整文件差异，上传到 Linux 的脚本和配置也不会带 CRLF
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.gz binary
+*.woff2 binary
+*.exe binary

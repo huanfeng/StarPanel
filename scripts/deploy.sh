@@ -6,8 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-[ -f deploy/deploy.local.env ] && . deploy/deploy.local.env
-: "${DEPLOY_HOST:?请在 deploy/deploy.local.env 中设置 DEPLOY_HOST（参考 deploy.local.env.example）}"
+[ -f .local/deploy.env ] && . .local/deploy.env
+: "${DEPLOY_HOST:?请在 .local/deploy.env 中设置 DEPLOY_HOST（参考 scripts/deploy.env.example）}"
 PROD_DIR="${DEPLOY_DIR:-docker/starpanel}"
 TEST_DIR="${DEPLOY_TEST_DIR:-docker/starpanel-test}"
 run_tests=0; dry=0; prod=0
@@ -27,7 +27,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$o
 sum=$(sha256sum "$out" | cut -c1-12)
 
 if [ "$prod" = 0 ] && ! ssh -o ConnectTimeout=10 "$DEPLOY_HOST" "[ -f '$TEST_DIR/compose.override.yaml' ]"; then
-  : "${DEPLOY_TEST_LISTEN:?首次部署测试实例需要在 deploy/deploy.local.env 中设置 DEPLOY_TEST_LISTEN（如 192.168.1.10:8790，端口不能与生产相同）}"
+  : "${DEPLOY_TEST_LISTEN:?首次部署测试实例需要在 .local/deploy.env 中设置 DEPLOY_TEST_LISTEN（如 192.168.1.10:8790，端口不能与生产相同）}"
   say "初始化测试实例目录 $TEST_DIR（复制生产的 compose.yaml、.env、.secrets，数据卷独立、从空数据开始）"
   ssh -o ConnectTimeout=10 "$DEPLOY_HOST" "set -e; mkdir -p '$TEST_DIR' && cd '$TEST_DIR' && cp -p ~/'$PROD_DIR/compose.yaml' ~/'$PROD_DIR/.env' . && cp -rp ~/'$PROD_DIR/.secrets' . && cat > compose.override.yaml" <<YAML
 # 测试实例：目录名决定 compose 项目名（容器与数据卷都带 starpanel-test 前缀），与生产互不影响。

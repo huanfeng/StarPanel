@@ -308,7 +308,7 @@ go vet ./...
 目标机拉取 Go 基础镜像很慢时，用本机交叉编译 + 预编译镜像的方式更新：
 
 ```bash
-cp deploy/deploy.local.env.example deploy/deploy.local.env   # 填写 DEPLOY_HOST（SSH 免密）、DEPLOY_TEST_LISTEN
+cp scripts/deploy.env.example .local/deploy.env   # 填写 DEPLOY_HOST（SSH 免密）、DEPLOY_TEST_LISTEN
 scripts/deploy.sh        # 部署到测试实例：编译、上传、重建容器、健康检查；失败自动回滚到上一版
 scripts/deploy.sh -t     # 先跑 go test
 scripts/deploy.sh -n     # 演练：只上传，不重启

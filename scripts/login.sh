@@ -3,8 +3,8 @@
 # 用法：scripts/login.sh [-p] [路径]     默认登录测试实例，-p 登录生产；例：scripts/login.sh traversal
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ -f deploy/deploy.local.env ] && . deploy/deploy.local.env
-: "${DEPLOY_HOST:?请先配置 deploy/deploy.local.env}"
+[ -f .local/deploy.env ] && . .local/deploy.env
+: "${DEPLOY_HOST:?请先配置 .local/deploy.env}"
 if [ "${1:-}" = "-p" ]; then shift; DEPLOY_DIR="${DEPLOY_DIR:-docker/starpanel}"
 else DEPLOY_DIR="${DEPLOY_TEST_DIR:-docker/starpanel-test}"; fi
 
