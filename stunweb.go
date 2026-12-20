@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"slices"
 
-	"easypanel/internal/stunconfig"
+	"starpanel/internal/stunconfig"
 )
 
 //go:embed stun-settings.js

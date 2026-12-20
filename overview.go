@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"easypanel/internal/ddns"
-	"easypanel/internal/rules"
+	"starpanel/internal/ddns"
+	"starpanel/internal/rules"
 )
 
 const acmeExpiringSoon = 14 * 24 * time.Hour

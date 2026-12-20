@@ -5,12 +5,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f deploy/deploy.local.env ] && . deploy/deploy.local.env
 : "${DEPLOY_HOST:?请先配置 deploy/deploy.local.env}"
-if [ "${1:-}" = "-p" ]; then shift; DEPLOY_DIR="${DEPLOY_DIR:-docker/easypanel}"
-else DEPLOY_DIR="${DEPLOY_TEST_DIR:-docker/easypanel-test}"; fi
+if [ "${1:-}" = "-p" ]; then shift; DEPLOY_DIR="${DEPLOY_DIR:-docker/starpanel}"
+else DEPLOY_DIR="${DEPLOY_TEST_DIR:-docker/starpanel-test}"; fi
 
 # 监听地址取自远端 compose.override.yaml 里的 -listen 参数
 listen=$(ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && grep -o -- '-listen, *\"[^\"]*\"' compose.override.yaml | sed 's/.*\"\(.*\)\"/\1/'")
-user=$(ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && sed -n 's/^EASYPANEL_ADMIN_USER=//p' .env")
+user=$(ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && sed -n 's/^STARPANEL_ADMIN_USER=//p' .env")
 ssh "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && tr -d '\r\n' < .secrets/admin_password" | { clip.exe 2>/dev/null || pbcopy 2>/dev/null || xclip -selection clipboard; }
 
 url="https://${listen}/${1:-}"

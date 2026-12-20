@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"easypanel/internal/publish"
+	"starpanel/internal/publish"
 )
 
 var (

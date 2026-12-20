@@ -6,10 +6,9 @@
 /rules.json.stun.json
 /rules.json.logs/
 /dist/
-/EasyPanel.exe
-/easypanel
+*.exe
+/starpanel
 /.omx/
-/easypanel.exe~
 /rules.json.ddns.json
 /rules.json.ddns.json.logs/
 /rules.json.proxy.json
@@ -20,8 +19,8 @@
 /rules.json.acme.json
 /rules.json.sessions.key
 /deploy/deploy.local.env
-/deploy/easypanel
-/deploy/easypanel.*
+/deploy/starpanel
+/deploy/starpanel.*
 /deploy/ca-certificates.crt
 /deploy/rootfs/
 /rules.json.webhook.json

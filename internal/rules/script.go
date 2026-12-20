@@ -70,13 +70,13 @@ func runScript(ctx context.Context, rule Rule, mapped netip.AddrPort, local stri
 	defer cancel()
 	cmd := scriptCommand(ctx, expandScript(rule.Script, rule, mapped))
 	cmd.Env = append(os.Environ(),
-		"EASYPANEL_IP="+mapped.Addr().String(),
-		"EASYPANEL_PORT="+strconv.Itoa(int(mapped.Port())),
-		"EASYPANEL_ADDRESS="+mapped.String(),
-		"EASYPANEL_LOCAL="+local,
-		"EASYPANEL_PROTOCOL="+rule.Protocol,
-		"EASYPANEL_RULE_ID="+rule.ID,
-		"EASYPANEL_RULE_NAME="+rule.Name,
+		"STARPANEL_IP="+mapped.Addr().String(),
+		"STARPANEL_PORT="+strconv.Itoa(int(mapped.Port())),
+		"STARPANEL_ADDRESS="+mapped.String(),
+		"STARPANEL_LOCAL="+local,
+		"STARPANEL_PROTOCOL="+rule.Protocol,
+		"STARPANEL_RULE_ID="+rule.ID,
+		"STARPANEL_RULE_NAME="+rule.Name,
 	)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output

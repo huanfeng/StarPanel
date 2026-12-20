@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	"easypanel/internal/proxy"
+	"starpanel/internal/proxy"
 )
 
 //go:embed proxy.html

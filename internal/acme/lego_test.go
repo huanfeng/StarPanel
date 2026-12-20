@@ -228,7 +228,7 @@ func TestRealLegoHTTP01AgainstFakeACME(t *testing.T) {
 		t.Fatal("挑战结束后 token 应被清理")
 	}
 	accounts, orders, ua := fa.counts()
-	if accounts != 1 || orders != 1 || !strings.Contains(ua, "EasyPanel") {
+	if accounts != 1 || orders != 1 || !strings.Contains(ua, "StarPanel") {
 		t.Fatalf("accounts=%d orders=%d ua=%q", accounts, orders, ua)
 	}
 	if info, err := os.Stat(e.m.accountPath()); err != nil || info.Size() == 0 {

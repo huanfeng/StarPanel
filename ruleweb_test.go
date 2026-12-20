@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"easypanel/internal/rules"
+	"starpanel/internal/rules"
 )
 
 func TestRuleWebGuardsAndAssets(t *testing.T) {

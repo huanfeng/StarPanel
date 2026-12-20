@@ -42,7 +42,7 @@ func withSidebar(page, current string) string {
 func renderSidebar(current string) string {
 	var b strings.Builder
 	b.WriteString(`<aside class="sidebar">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-copy"><strong>EasyPanel</strong><small>家庭网络面板</small></span></a>
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-copy"><strong>StarPanel</strong><small>家庭网络面板</small></span></a>
       <p class="sidebar-label">管理</p>
       <nav class="side-nav" aria-label="主导航">
 `)

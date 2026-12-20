@@ -79,7 +79,7 @@
       }), "切换失败，请重试。");
       // 侧边栏状态点等依赖 ui.js 的功能缓存，整页刷新最简单可靠（hash 会保留所在标签）。
       try {
-        localStorage.removeItem("easypanel.features");
+        localStorage.removeItem("starpanel.features");
       } catch {
         // 忽略
       }

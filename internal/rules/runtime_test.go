@@ -6,13 +6,13 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
-	"sync/atomic"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"easypanel/internal/publish"
-	"easypanel/internal/stun"
+	"starpanel/internal/publish"
+	"starpanel/internal/stun"
 )
 
 func TestMappingChangesCancelStaleVerificationAndRetryWebhook(t *testing.T) {

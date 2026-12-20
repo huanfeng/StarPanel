@@ -101,8 +101,8 @@ func TestAccountChangeTakesEffectImmediatelyAndSurvivesRestart(t *testing.T) {
 	}
 
 	// 重启：即使环境变量仍是旧账号，也以网页保存的凭据为准，且“保持登录”的会话仍然有效。
-	t.Setenv("EASYPANEL_ADMIN_USER", "operator")
-	t.Setenv("EASYPANEL_ADMIN_PASSWORD", testPassword)
+	t.Setenv("STARPANEL_ADMIN_USER", "operator")
+	t.Setenv("STARPANEL_ADMIN_PASSWORD", testPassword)
 	auth, password, err := loadAdminAuth(credPath, false)
 	if err != nil || password != "" || auth.currentUsername() != "admin" {
 		t.Fatalf("reload: %v %q", err, password)

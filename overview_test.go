@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"easypanel/internal/rules"
+	"starpanel/internal/rules"
 )
 
 func TestOverviewReportsDisabledFeaturesWithoutTouchingManagers(t *testing.T) {

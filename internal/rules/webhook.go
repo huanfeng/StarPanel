@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"easypanel/internal/publish"
+	"starpanel/internal/publish"
 )
 
 // TestWebhook tries the supplied draft once. It does not update the saved rule,

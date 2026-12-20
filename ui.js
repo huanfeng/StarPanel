@@ -1,4 +1,4 @@
-// EasyPanel 共享界面脚本：自绘下拉列表、退出气泡确认、EasyUI.confirm。
+// StarPanel 共享界面脚本：自绘下拉列表、退出气泡确认、EasyUI.confirm。
 // 渐进增强：脚本不可用时，原生 <select> 与 /logout 链接仍可正常工作。
 (() => {
   "use strict";
@@ -671,7 +671,7 @@
   // <section data-feature-section="acme"> 区块关闭时设置 section[data-feature-off]。
   // 暴露 EasyUI.featureOff / EasyUI.isFeatureOff(name) / EasyUI.ready 供页面脚本停止轮询。
   const FEATURE_LINKS = { "/traversal": "rules", "/forward": "rules", "/ddns": "ddns", "/proxy": "proxy", "/certs": "acme" };
-  const CACHE_KEY = "easypanel.features";
+  const CACHE_KEY = "starpanel.features";
   const root = document.documentElement;
   let pageFeature = FEATURE_LINKS[location.pathname.replace(/\/+$/, "") || "/"] || "";
   let features = null;
@@ -1017,7 +1017,7 @@
   // 折叠状态按分组标识记在 localStorage；当前页所在的分组始终展开。
   // 本脚本在 <head> 中同步执行：此刻就注入一段按记忆状态折叠的 CSS，首帧即为最终状态，
   // 不会先画成展开再收起（也不会触发箭头的旋转动画）。DOM 就绪后改由 .is-collapsed 类接管。
-  const NAV_KEY = "easypanel.nav-collapsed";
+  const NAV_KEY = "starpanel.nav-collapsed";
   let navCollapsed;
   try {
     navCollapsed = new Set(JSON.parse(localStorage.getItem(NAV_KEY) || "[]").filter((key) => /^[a-z0-9-]+$/.test(key)));

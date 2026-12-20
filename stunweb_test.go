@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"easypanel/internal/rules"
-	"easypanel/internal/stun"
-	"easypanel/internal/stunconfig"
+	"starpanel/internal/rules"
+	"starpanel/internal/stun"
+	"starpanel/internal/stunconfig"
 )
 
 func TestSTUNSettingsUpdateInheritedRuleOnSameSocket(t *testing.T) {

@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"easypanel/internal/stun"
-	"easypanel/internal/tcpmap"
-	"easypanel/internal/traffic"
+	"starpanel/internal/stun"
+	"starpanel/internal/tcpmap"
+	"starpanel/internal/traffic"
 )
 
 const (

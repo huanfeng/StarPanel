@@ -47,7 +47,7 @@ func ensureSelfSignedCert(dir string, listen netip.Addr, now time.Time) (certPat
 	}
 	template := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: "EasyPanel", Organization: []string{"EasyPanel (self-signed)"}},
+		Subject:               pkix.Name{CommonName: "StarPanel", Organization: []string{"StarPanel (self-signed)"}},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.Add(selfSignedValidity),
 		KeyUsage:              x509.KeyUsageDigitalSignature,

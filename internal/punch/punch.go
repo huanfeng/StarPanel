@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"easypanel/internal/stun"
+	"starpanel/internal/stun"
 )
 
 const (

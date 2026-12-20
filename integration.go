@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"easypanel/internal/publish"
-	"easypanel/internal/rules"
+	"starpanel/internal/publish"
+	"starpanel/internal/rules"
 )
 
 const secretSizeLimit = 4096
@@ -47,21 +47,21 @@ type ruleIntegration struct {
 }
 
 func loadRuleIntegration() (*ruleIntegration, error) {
-	token, err := environmentSecret("EASYPANEL_API_TOKEN")
+	token, err := environmentSecret("STARPANEL_API_TOKEN")
 	if err != nil {
 		return nil, err
 	}
-	ruleID := os.Getenv("EASYPANEL_API_RULE_ID")
+	ruleID := os.Getenv("STARPANEL_API_RULE_ID")
 	if token == "" && ruleID == "" {
 		return nil, nil
 	}
 	if len(token) < 32 || len(token) > 256 || strings.ContainsFunc(token, func(r rune) bool {
 		return r < '!' || r > '~'
 	}) {
-		return nil, fmt.Errorf("EASYPANEL_API_TOKEN must contain 32–256 printable ASCII characters without spaces")
+		return nil, fmt.Errorf("STARPANEL_API_TOKEN must contain 32–256 printable ASCII characters without spaces")
 	}
 	if decoded, err := hex.DecodeString(ruleID); err != nil || len(decoded) != 12 || strings.ToLower(ruleID) != ruleID {
-		return nil, fmt.Errorf("EASYPANEL_API_RULE_ID must be a 24-character lowercase hexadecimal rule ID")
+		return nil, fmt.Errorf("STARPANEL_API_RULE_ID must be a 24-character lowercase hexadecimal rule ID")
 	}
 	return &ruleIntegration{ruleID: ruleID, tokenDigest: sha256.Sum256([]byte(token))}, nil
 }

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>STUN 穿透 · EasyPanel</title>
+  <title>STUN 穿透 · StarPanel</title>
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="stylesheet" href="/console.css">
   <script src="/ui.js"></script>
@@ -303,7 +303,7 @@
           <section class="form-section" id="script-field" aria-labelledby="script-title">
             <h3 id="script-title"><label for="script">地址变化时执行脚本</label></h3>
             <textarea id="script" name="script" rows="3" maxlength="4096" spellcheck="false" placeholder="例如 wget -qO- &quot;http://192.168.1.1/set?addr=#{address}&quot;"></textarea>
-            <p class="help">公网映射地址变化时执行一次，留空不执行。可使用 <code>#{ip}</code>、<code>#{port}</code>、<code>#{address}</code>，以及环境变量 <code>EASYPANEL_IP</code>、<code>EASYPANEL_PORT</code>、<code>EASYPANEL_RULE_NAME</code> 等。超过 60 秒会被终止，输出记录在规则日志中。</p>
+            <p class="help">公网映射地址变化时执行一次，留空不执行。可使用 <code>#{ip}</code>、<code>#{port}</code>、<code>#{address}</code>，以及环境变量 <code>STARPANEL_IP</code>、<code>STARPANEL_PORT</code>、<code>STARPANEL_RULE_NAME</code> 等。超过 60 秒会被终止，输出记录在规则日志中。</p>
           </section>
         </div>
       </div>

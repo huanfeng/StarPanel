@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"easypanel/internal/stun"
-	"easypanel/internal/stunconfig"
+	"starpanel/internal/stun"
+	"starpanel/internal/stunconfig"
 )
 
 func TestTCPDiagnosticUsesSavedSelectionAndShowsBothExitRegions(t *testing.T) {

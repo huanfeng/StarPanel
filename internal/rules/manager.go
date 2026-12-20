@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"easypanel/internal/publish"
-	"easypanel/internal/traffic"
+	"starpanel/internal/publish"
+	"starpanel/internal/traffic"
 )
 
 var ErrNotFound = errors.New("规则不存在")

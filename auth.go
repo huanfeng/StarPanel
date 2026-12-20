@@ -96,10 +96,10 @@ func validAdminPassword(password string) bool {
 
 func newAdminAuth(username, password string, secureCookie bool) (*adminAuth, error) {
 	if !adminUsernamePattern.MatchString(username) {
-		return nil, errors.New("EASYPANEL_ADMIN_USER must be 1–64 ASCII letters, digits, or ._@-, beginning with a letter or digit")
+		return nil, errors.New("STARPANEL_ADMIN_USER must be 1–64 ASCII letters, digits, or ._@-, beginning with a letter or digit")
 	}
 	if !validAdminPassword(password) {
-		return nil, errors.New("the EasyPanel admin password requires at least 6 characters and at most 1024 bytes without NUL or line breaks")
+		return nil, errors.New("the StarPanel admin password requires at least 6 characters and at most 1024 bytes without NUL or line breaks")
 	}
 	auth := newAdminAuthBase(username, secureCookie)
 	rand.Read(auth.salt[:])
@@ -142,7 +142,7 @@ func (a *adminAuth) setSessionStore(path, password string) {
 	// 网页设置的凭据没有明文密码可用，改由保存的密码哈希派生（见 storedBindingKey）。
 	if a.stored {
 		a.credKey = a.storedBindingKeyLocked()
-	} else if key, err := pbkdf2.Key(sha256.New, password, append([]byte("easypanel-session-binding-v1\x00"), a.usernameHash[:]...), sessionBindingIterations, sha256.Size); err == nil {
+	} else if key, err := pbkdf2.Key(sha256.New, password, append([]byte("starpanel-session-binding-v1\x00"), a.usernameHash[:]...), sessionBindingIterations, sha256.Size); err == nil {
 		a.credKey = [32]byte(key)
 	}
 	key, err := loadOrCreateSessionKey(strings.TrimSuffix(path, ".json") + ".key")
@@ -290,7 +290,7 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 		if !authenticated {
 			if strings.HasPrefix(r.URL.Path, "/api/") || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 				if strings.HasPrefix(r.URL.Path, "/api/") {
-					writeRuleJSON(w, http.StatusUnauthorized, map[string]string{"error": "请先登录 EasyPanel"})
+					writeRuleJSON(w, http.StatusUnauthorized, map[string]string{"error": "请先登录 StarPanel"})
 				} else {
 					http.Error(w, "authentication required", http.StatusUnauthorized)
 				}
@@ -530,7 +530,7 @@ func (a *adminAuth) removeSession(id [32]byte) {
 }
 
 func (a *adminAuth) cookieName(kind string) string {
-	name := "easypanel_" + kind
+	name := "starpanel_" + kind
 	if a.secureCookie {
 		return "__Host-" + name
 	}

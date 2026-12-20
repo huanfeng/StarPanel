@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"easypanel/internal/publish"
+	"starpanel/internal/publish"
 )
 
 // harness 提供可控的 IP 查询服务、虚拟 Cloudflare、可手动触发的计时器。

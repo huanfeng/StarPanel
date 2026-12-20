@@ -15,7 +15,7 @@ import (
 	"slices"
 	"strings"
 
-	"easypanel/internal/publish"
+	"starpanel/internal/publish"
 )
 
 const (

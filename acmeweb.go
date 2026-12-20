@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"easypanel/internal/acme"
+	"starpanel/internal/acme"
 )
 
 func (a *webApp) acmeM() *acme.Manager {

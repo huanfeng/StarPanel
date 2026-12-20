@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"easypanel/internal/stun"
+	"starpanel/internal/stun"
 )
 
 func TestMapperKeepsOneTCPPortAndForwardsHTTPS(t *testing.T) {

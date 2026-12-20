@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"easypanel/internal/traffic"
+	"starpanel/internal/traffic"
 )
 
 func TestForwardingCountsTrafficAndSessions(t *testing.T) {

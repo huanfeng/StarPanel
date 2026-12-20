@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"easypanel/internal/publish"
-	"easypanel/internal/rules"
+	"starpanel/internal/publish"
+	"starpanel/internal/rules"
 )
 
 //go:embed traversal.html

@@ -6,8 +6,8 @@ import (
 	"net/netip"
 	"time"
 
-	"easypanel/internal/ipregion"
-	"easypanel/internal/stun"
+	"starpanel/internal/ipregion"
+	"starpanel/internal/stun"
 )
 
 const diagnosticRegionVersion = ipregion.Version

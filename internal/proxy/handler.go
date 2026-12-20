@@ -183,7 +183,7 @@ func (m *Manager) checkBasicAuth(w http.ResponseWriter, r *http.Request, site *r
 		}
 		m.limiter.fail(key)
 	}
-	w.Header().Set("WWW-Authenticate", `Basic realm="EasyPanel", charset="UTF-8"`)
+	w.Header().Set("WWW-Authenticate", `Basic realm="StarPanel", charset="UTF-8"`)
 	http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
 	return false
 }

@@ -1,19 +1,19 @@
-# EasyPanel · 家庭网络面板
+# StarPanel · 家庭网络面板
 
-EasyPanel 是独立运行的 Go 家庭网络面板，支持 STUN 穿透、TCP／UDP 转发、公网连通性验证，以及通过 Webhook 发布公网 IP 和端口。与 CC Remote 可通过令牌保护的 API 配合使用。STUN、协调服务和公网探针处理探测或信令，穿透规则接到的业务连接由宿主转发。
+StarPanel 是独立运行的 Go 家庭网络面板，支持 STUN 穿透、TCP／UDP 转发、公网连通性验证，以及通过 Webhook 发布公网 IP 和端口。与 CC Remote 可通过令牌保护的 API 配合使用。STUN、协调服务和公网探针处理探测或信令，穿透规则接到的业务连接由宿主转发。
 
 ## Windows 原生运行
 
-安装 Go 1.26 或更新版本，在 PowerShell 7 运行以下命令。设置一个至少 12 字符的独立密码，然后打开 [EasyPanel](http://127.0.0.1:8789/) 登录。
+安装 Go 1.26 或更新版本，在 PowerShell 7 运行以下命令。设置一个至少 12 字符的独立密码，然后打开 [StarPanel](http://127.0.0.1:8789/) 登录。
 
 ```powershell
-go build -trimpath -o EasyPanel.exe .
-$env:EASYPANEL_ADMIN_USER = 'admin'
-$env:EASYPANEL_ADMIN_PASSWORD = Read-Host -MaskInput 'EasyPanel 管理密码'
-.\EasyPanel.exe web
+go build -trimpath -o StarPanel.exe .
+$env:STARPANEL_ADMIN_USER = 'admin'
+$env:STARPANEL_ADMIN_PASSWORD = Read-Host -MaskInput 'StarPanel 管理密码'
+.\StarPanel.exe web
 ```
 
-长期部署时，可设置 `EASYPANEL_ADMIN_PASSWORD_FILE` 指向受系统权限保护的密码文件。启动环境提供的是**初始**账号和密码（密码至少 6 个字符）。登录后可在左侧「设置 › 账号」中直接修改账号和密码，立即生效、无需重启；修改结果以加盐哈希保存在规则文件旁的 `rules.json.admin.json`，此后优先于环境变量。忘记密码时删除该文件并重启，即恢复为初始账号和密码（Docker 部署：`docker run --rm -v easypanel_easypanel_data:/data busybox rm /data/rules.json.admin.json` 后 `docker compose restart`）。协调服务和验证探针沿用 `NAT_TRAVERSE_KEY` 等已有配置。
+长期部署时，可设置 `STARPANEL_ADMIN_PASSWORD_FILE` 指向受系统权限保护的密码文件。启动环境提供的是**初始**账号和密码（密码至少 6 个字符）。登录后可在左侧「设置 › 账号」中直接修改账号和密码，立即生效、无需重启；修改结果以加盐哈希保存在规则文件旁的 `rules.json.admin.json`，此后优先于环境变量。忘记密码时删除该文件并重启，即恢复为初始账号和密码（Docker 部署：`docker run --rm -v starpanel_starpanel_data:/data busybox rm /data/rules.json.admin.json` 后 `docker compose restart`）。协调服务和验证探针沿用 `NAT_TRAVERSE_KEY` 等已有配置。
 
 ## Linux Docker 部署
 
@@ -24,35 +24,35 @@ mkdir -p .secrets
 chmod 0700 .secrets
 LC_ALL=C tr -dc 'A-Za-z0-9!@#%^*_+=-' </dev/urandom | head -c 16 > .secrets/admin_password   # 16 位随机字母、数字和符号
 chmod 0444 .secrets/admin_password
-export EASYPANEL_ADMIN_USER=admin
+export STARPANEL_ADMIN_USER=admin
 docker compose up -d --build
 ```
 
-部署使用 `network_mode: host`，让容器直接使用 Linux 宿主机的网卡和动态端口。请在宿主机防火墙开放规则所用的 TCP 或 UDP 端口。管理界面默认监听 `127.0.0.1:8789`。数据保存在 `easypanel_data` 卷的 `/data` 下，备份时保留规则、STUN 设置和规则日志。镜像支持 Linux amd64 和 arm64。默认容器不具备自动修改宿主机防火墙所需权限。 [Docker 主机网络](https://docs.docker.com/engine/network/drivers/host/) · [Compose Secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
+部署使用 `network_mode: host`，让容器直接使用 Linux 宿主机的网卡和动态端口。请在宿主机防火墙开放规则所用的 TCP 或 UDP 端口。管理界面默认监听 `127.0.0.1:8789`。数据保存在 `starpanel_data` 卷的 `/data` 下，备份时保留规则、STUN 设置和规则日志。镜像支持 Linux amd64 和 arm64。默认容器不具备自动修改宿主机防火墙所需权限。 [Docker 主机网络](https://docs.docker.com/engine/network/drivers/host/) · [Compose Secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
 
-远程首次管理可在自己的电脑上运行 `ssh -N -L 127.0.0.1:8789:127.0.0.1:8789 user@linux-host`，然后打开本机的 [EasyPanel](http://127.0.0.1:8789/)。用于持续访问时，在宿主机配置下文的 HTTPS 入口。
+远程首次管理可在自己的电脑上运行 `ssh -N -L 127.0.0.1:8789:127.0.0.1:8789 user@linux-host`，然后打开本机的 [StarPanel](http://127.0.0.1:8789/)。用于持续访问时，在宿主机配置下文的 HTTPS 入口。
 
-在 Linux 使用 Docker bridge 会多一层容器网络转换，并且需要显式管理入站端口。Docker Desktop 的主机网络也无法绑定到宿主机的指定网卡地址。Windows 上需要完整的宿主网卡、监听和映射能力时，使用原生 `EasyPanel.exe`。 [Docker Desktop 主机网络限制](https://docs.docker.com/engine/network/drivers/host/#limitations)
+在 Linux 使用 Docker bridge 会多一层容器网络转换，并且需要显式管理入站端口。Docker Desktop 的主机网络也无法绑定到宿主机的指定网卡地址。Windows 上需要完整的宿主网卡、监听和映射能力时，使用原生 `StarPanel.exe`。 [Docker Desktop 主机网络限制](https://docs.docker.com/engine/network/drivers/host/#limitations)
 
 ### HTTPS 管理入口
 
 管理监听使用具体 IP，默认只监听回环地址 `127.0.0.1:8789`。
 
-**在局域网内直接使用**：把 `-listen` 改为宿主的局域网 IP，例如 `-listen 192.168.1.10:8789`。未提供证书时，EasyPanel 会自动生成自签名证书并启用 HTTPS，无需自备证书。证书和私钥保存在 `<规则文件>.tls/`（Docker 中是 `/data/rules.json.tls/`），重启后复用；监听地址变化或临近到期（5 年有效期）时自动重新生成。首次访问浏览器会提示证书不受信任，核对启动日志中打印的 SHA-256 指纹后选择继续访问即可。Docker 部署时在 `compose.override.yaml` 里覆盖启动命令：
+**在局域网内直接使用**：把 `-listen` 改为宿主的局域网 IP，例如 `-listen 192.168.1.10:8789`。未提供证书时，StarPanel 会自动生成自签名证书并启用 HTTPS，无需自备证书。证书和私钥保存在 `<规则文件>.tls/`（Docker 中是 `/data/rules.json.tls/`），重启后复用；监听地址变化或临近到期（5 年有效期）时自动重新生成。首次访问浏览器会提示证书不受信任，核对启动日志中打印的 SHA-256 指纹后选择继续访问即可。Docker 部署时在 `compose.override.yaml` 里覆盖启动命令：
 
 ```yaml
 services:
-  easypanel:
+  starpanel:
     command: [web, -rules-file, /data/rules.json, -listen, "192.168.1.10:8789"]
 ```
 
 不支持明文 HTTP：管理密码和会话不应在网络上明文传输。需要受浏览器信任的证书时，配置 `-tls-cert` 和 `-tls-key`。使用自有域名时，证书须覆盖该域名，并用 `-public-url` 指定浏览器实际访问的 HTTPS 地址，例如 `https://panel.example.net:8789`。
 
-若由同一台宿主机的反向代理提供 HTTPS，保留 EasyPanel 默认的回环监听，启动时设置 `-public-url https://panel.example.net`，反向代理转发到 `http://127.0.0.1:8789` 并保留原始 `Host`。管理入口适合放在局域网或 VPN 内，从公网使用的 CC Remote 业务端口可以单独验证。Docker 中可在本地 `compose.override.yaml` 覆盖命令，例如：
+若由同一台宿主机的反向代理提供 HTTPS，保留 StarPanel 默认的回环监听，启动时设置 `-public-url https://panel.example.net`，反向代理转发到 `http://127.0.0.1:8789` 并保留原始 `Host`。管理入口适合放在局域网或 VPN 内，从公网使用的 CC Remote 业务端口可以单独验证。Docker 中可在本地 `compose.override.yaml` 覆盖命令，例如：
 
 ```yaml
 services:
-  easypanel:
+  starpanel:
     command: [web, -rules-file, /data/rules.json, -public-url, https://panel.example.net]
 ```
 
@@ -95,7 +95,7 @@ services:
 
 | 验证方式 | 要求 |
 | --- | --- |
-| HTTP-01 | 域名解析到本机，公网能访问本机 80 端口，且反代的 HTTP 监听已开启。EasyPanel 在 HTTP 监听上应答挑战，不会让 lego 另外监听。不支持通配符。 |
+| HTTP-01 | 域名解析到本机，公网能访问本机 80 端口，且反代的 HTTP 监听已开启。StarPanel 在 HTTP 监听上应答挑战，不会让 lego 另外监听。不支持通配符。 |
 | DNS-01（Cloudflare） | 需要 Cloudflare API Token，不需要开放 80 端口，支持通配符域名。 |
 
 证书在到期前约 30 天（可配置）自动续期，签发串行执行，失败按指数退避并至少间隔 10 分钟再试。证书和账号密钥保存在 `rules.json.acme/`，配置在 `rules.json.acme.json`。
@@ -106,23 +106,23 @@ services:
 
 ## 与 CC Remote 配合
 
-EasyPanel 管理转发规则，CC Remote 后端可以用一枚独立令牌读取指定规则的公网入口。在 EasyPanel 设置 `EASYPANEL_API_RULE_ID`，以及 `EASYPANEL_API_TOKEN` 或 `EASYPANEL_API_TOKEN_FILE`。选用至少 32 字符的随机令牌，规则 ID 可从规则详情获取。配置只允许读取这一条规则，返回映射和状态，不返回目标服务地址、账号密码或 Webhook 配置。
+StarPanel 管理转发规则，CC Remote 后端可以用一枚独立令牌读取指定规则的公网入口。在 StarPanel 设置 `STARPANEL_API_RULE_ID`，以及 `STARPANEL_API_TOKEN` 或 `STARPANEL_API_TOKEN_FILE`。选用至少 32 字符的随机令牌，规则 ID 可从规则详情获取。配置只允许读取这一条规则，返回映射和状态，不返回目标服务地址、账号密码或 Webhook 配置。
 
 ```http
 GET /api/v1/rules/{id}/endpoint HTTP/1.1
 Authorization: Bearer <token>
 ```
 
-返回 `rule_id`、`protocol`、`enabled`、`state` 和 `public_verified`。完成检测后还会返回 `checked_at`。`endpoint` 是观察到的公网 `IP:端口`，规则停用或当前没有可公开路由的映射时省略该字段。`public_verified` 表示该映射已通过外部探针。展示公网访问入口时，应依据规则启用状态和验证结果判断可用性。跨主机请求通过可信 HTTPS 发送令牌。令牌存放在服务端，轮换时替换令牌并重启 EasyPanel，再更新客户端配置。
+返回 `rule_id`、`protocol`、`enabled`、`state` 和 `public_verified`。完成检测后还会返回 `checked_at`。`endpoint` 是观察到的公网 `IP:端口`，规则停用或当前没有可公开路由的映射时省略该字段。`public_verified` 表示该映射已通过外部探针。展示公网访问入口时，应依据规则启用状态和验证结果判断可用性。跨主机请求通过可信 HTTPS 发送令牌。令牌存放在服务端，轮换时替换令牌并重启 StarPanel，再更新客户端配置。
 
-对于 Compose，先创建 `.secrets/api_token`（可用 `openssl rand -hex 32` 生成，文件权限同管理员密码），再把以下配置合并到本地 `compose.override.yaml`，并在启动前设置 `EASYPANEL_API_RULE_ID`：
+对于 Compose，先创建 `.secrets/api_token`（可用 `openssl rand -hex 32` 生成，文件权限同管理员密码），再把以下配置合并到本地 `compose.override.yaml`，并在启动前设置 `STARPANEL_API_RULE_ID`：
 
 ```yaml
 services:
-  easypanel:
+  starpanel:
     environment:
-      EASYPANEL_API_RULE_ID: ${EASYPANEL_API_RULE_ID:?Set EASYPANEL_API_RULE_ID}
-      EASYPANEL_API_TOKEN_FILE: /run/secrets/api_token
+      STARPANEL_API_RULE_ID: ${STARPANEL_API_RULE_ID:?Set STARPANEL_API_RULE_ID}
+      STARPANEL_API_TOKEN_FILE: /run/secrets/api_token
     secrets:
       - api_token
 secrets:
@@ -134,7 +134,7 @@ secrets:
 
 ## Web 规则管理
 
-登录后默认进入穿透规则页。最多可配置 64 条规则，每条可独立新增、编辑、启停、删除或立即检测。在列表中可直接切换规则的启用状态。规则保存到系统用户配置目录的 `easypanel/rules.json`，也可用 `-rules-file` 指定文件。
+登录后默认进入穿透规则页。最多可配置 64 条规则，每条可独立新增、编辑、启停、删除或立即检测。在列表中可直接切换规则的启用状态。规则保存到系统用户配置目录的 `starpanel/rules.json`，也可用 `-rules-file` 指定文件。
 
 | 配置 | 用法 |
 | --- | --- |
@@ -144,7 +144,7 @@ secrets:
 | 网卡与监听 | 一般不用填写：本地 IP 留空时自动使用默认出口网卡的 IPv4，本地端口留空时由系统分配，实际地址显示在列表中。也可指定网卡（跟随该网卡的 IPv4）或具体 IPv4。网卡缺失后规则会等待恢复。「仅建立映射」需要固定端口。 |
 | NAT-PMP 与防火墙 | 可填写支持 NAT-PMP 的局域网网关。工具申请和续租与监听同号的端口。Linux 可选自动设置精确到监听 IPv4、协议和端口的 iptables 放行，需要相应权限。Windows 通过系统防火墙配置入站。 |
 | 仅建立映射 | TCP 规则可禁用工具内置转发并用固定监听端口，由路由器或已有服务负责接收。 |
-| 地址变化脚本 | 高级模式下可在「Webhook 与脚本」里填写命令：公网映射地址变化时用 `sh -c`（Windows 为 `cmd /C`）执行一次，失败后下次检测到映射时重试。命令中可用 `#{ip}`、`#{port}`、`#{address}`，也可读环境变量 `EASYPANEL_IP`、`EASYPANEL_PORT`、`EASYPANEL_ADDRESS`、`EASYPANEL_LOCAL`、`EASYPANEL_PROTOCOL`、`EASYPANEL_RULE_ID`、`EASYPANEL_RULE_NAME`。超过 60 秒终止，输出记入规则日志。Docker 镜像基于 busybox，可直接使用 `sh`、`wget` 等命令。 |
+| 地址变化脚本 | 高级模式下可在「Webhook 与脚本」里填写命令：公网映射地址变化时用 `sh -c`（Windows 为 `cmd /C`）执行一次，失败后下次检测到映射时重试。命令中可用 `#{ip}`、`#{port}`、`#{address}`，也可读环境变量 `STARPANEL_IP`、`STARPANEL_PORT`、`STARPANEL_ADDRESS`、`STARPANEL_LOCAL`、`STARPANEL_PROTOCOL`、`STARPANEL_RULE_ID`、`STARPANEL_RULE_NAME`。超过 60 秒终止，输出记入规则日志。Docker 镜像基于 busybox，可直接使用 `sh`、`wget` 等命令。 |
 | 自身转发检测 | 转发目标与规则实际监听地址相同时拒绝启动，避免转发回环。 |
 | HTTPS | TCP 可配置证书链和私钥路径，在宿主终止 TLS。目标本身支持 TLS 时留空，按原样转发。浏览器信任取决于证书和访问域名，文件在启动或重新绑定时读取。 |
 
@@ -315,7 +315,7 @@ scripts/deploy.sh -n     # 演练：只上传，不重启
 scripts/deploy.sh -p -t  # 测试实例验证通过后，再更新正在使用的生产实例
 ```
 
-默认目标是测试实例（`DEPLOY_TEST_DIR`，默认 `docker/easypanel-test`），只有加 `-p` 才会重启生产实例（`DEPLOY_DIR`）。测试实例首次部署时自动初始化：复制生产的 `compose.yaml`、`.env`、`.secrets/`，生成监听 `DEPLOY_TEST_LISTEN` 的 `compose.override.yaml`。它的 compose 项目名、容器和数据卷都独立，从空数据开始，不会和生产的规则或 DDNS 任务互相影响。两个实例都使用 host 网络，所以在测试实例里建穿透规则时，监听端口不要和生产重复。
+默认目标是测试实例（`DEPLOY_TEST_DIR`，默认 `docker/starpanel-test`），只有加 `-p` 才会重启生产实例（`DEPLOY_DIR`）。测试实例首次部署时自动初始化：复制生产的 `compose.yaml`、`.env`、`.secrets/`，生成监听 `DEPLOY_TEST_LISTEN` 的 `compose.override.yaml`。它的 compose 项目名、容器和数据卷都独立，从空数据开始，不会和生产的规则或 DDNS 任务互相影响。两个实例都使用 host 网络，所以在测试实例里建穿透规则时，监听端口不要和生产重复。
 
 生产目录需已有 `compose.yaml`、`.env`、`.secrets/` 与用于覆盖监听地址的 `compose.override.yaml`；脚本只替换二进制和 `deploy/Dockerfile.prebuilt`，不会改动这些本地配置和数据卷。
 

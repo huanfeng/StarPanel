@@ -10,9 +10,9 @@ import (
 func TestRunScriptPassesAddressAndEnvironment(t *testing.T) {
 	rule := Rule{ID: "r1", Name: "it's mine", Protocol: "tcp"}
 	mapped := netip.MustParseAddrPort("198.51.100.7:40123")
-	rule.Script = "echo #{address} $EASYPANEL_PORT $EASYPANEL_RULE_NAME"
+	rule.Script = "echo #{address} $STARPANEL_PORT $STARPANEL_RULE_NAME"
 	if runtime.GOOS == "windows" {
-		rule.Script = "echo #{address} %EASYPANEL_PORT% %EASYPANEL_RULE_NAME%"
+		rule.Script = "echo #{address} %STARPANEL_PORT% %STARPANEL_RULE_NAME%"
 	}
 	output, err := runScript(t.Context(), rule, mapped, "192.168.1.10:18080")
 	if err != nil {

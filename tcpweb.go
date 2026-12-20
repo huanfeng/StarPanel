@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 
-	"easypanel/internal/publish"
-	"easypanel/internal/tcpmap"
+	"starpanel/internal/publish"
+	"starpanel/internal/tcpmap"
 )
 
 func (a *webApp) updateTCP(ctx context.Context, report tcpmap.Report) {

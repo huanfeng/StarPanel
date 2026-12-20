@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"easypanel/internal/udpmap"
+	"starpanel/internal/udpmap"
 )
 
 type reachabilityTarget struct {

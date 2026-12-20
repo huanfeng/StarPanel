@@ -15,12 +15,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"easypanel/internal/stun"
-	"easypanel/internal/traffic"
+	"starpanel/internal/stun"
+	"starpanel/internal/traffic"
 )
 
 const (
-	DefaultServers   = "stun.relay.metered.ca:80,turn.cloud-rtc.com:80,turn.cloudflare.com:80"
+	DefaultServers = "stun.relay.metered.ca:80,turn.cloud-rtc.com:80,turn.cloudflare.com:80"
 	// DefaultKeepalive 需支持 HTTP 持久连接且从国内访问稳定；实测 baidu 首包约 50ms，example.com 约 1.3s。
 	DefaultKeepalive = "https://www.baidu.com/"
 )

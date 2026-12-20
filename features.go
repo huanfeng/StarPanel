@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 	"sync"
 
-	"easypanel/internal/acme"
-	"easypanel/internal/ddns"
-	"easypanel/internal/proxy"
-	"easypanel/internal/rules"
+	"starpanel/internal/acme"
+	"starpanel/internal/ddns"
+	"starpanel/internal/proxy"
+	"starpanel/internal/rules"
 )
 
 // 功能开关：关闭的功能不创建管理器，因而没有协程、监听或定时器；

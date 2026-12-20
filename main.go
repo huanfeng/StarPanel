@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"easypanel/internal/publish"
-	"easypanel/internal/punch"
-	"easypanel/internal/stun"
+	"starpanel/internal/publish"
+	"starpanel/internal/punch"
+	"starpanel/internal/stun"
 )
 
 func main() {
@@ -42,7 +42,7 @@ func run(ctx context.Context, args []string) error {
 		return runTCPSTUN(ctx, args[1:])
 	case "pair-code":
 		if len(args) != 1 {
-			return errors.New("usage: easypanel pair-code")
+			return errors.New("usage: starpanel pair-code")
 		}
 		code, err := punch.NewPairCode()
 		if err == nil {
@@ -50,11 +50,11 @@ func run(ctx context.Context, args []string) error {
 		}
 		return err
 	case "-h", "--help", "help":
-		fmt.Println("EasyPanel [web | rendezvous | stun-tcp | verify | pair-code]")
+		fmt.Println("StarPanel [web | rendezvous | stun-tcp | verify | pair-code]")
 		fmt.Println("Run a subcommand with -h for its flags.")
 		return nil
 	default:
-		return fmt.Errorf("unknown subcommand %q; use easypanel -h", args[0])
+		return fmt.Errorf("unknown subcommand %q; use starpanel -h", args[0])
 	}
 }
 

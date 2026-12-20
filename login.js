@@ -1,6 +1,6 @@
 (() => {
   // 只在本地保存账号（不保存密码）；密码交给浏览器/密码管理器。表单仍是原生 POST，不拦截提交。
-  const KEY = "easypanel.username";
+  const KEY = "starpanel.username";
   const form = document.querySelector('form[action="/login"]');
   if (!form) return;
   const user = form.elements.username;

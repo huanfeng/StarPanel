@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"easypanel/internal/publish"
-	"easypanel/internal/stun"
-	"easypanel/internal/tcpmap"
+	"starpanel/internal/publish"
+	"starpanel/internal/stun"
+	"starpanel/internal/tcpmap"
 )
 
 func TestWebAllowsOnlyLoopbackHostAndCSRFActions(t *testing.T) {

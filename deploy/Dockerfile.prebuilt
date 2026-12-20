@@ -2,8 +2,8 @@
 # busybox 提供 sh、wget 等命令，供规则的「地址变化时执行脚本」使用；只多约 1~2 MB。
 FROM busybox:stable-musl
 COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY easypanel /easypanel
+COPY starpanel /starpanel
 COPY --chown=65532:65532 rootfs/ /
 USER 65532:65532
-ENTRYPOINT ["/easypanel"]
+ENTRYPOINT ["/starpanel"]
 CMD ["web", "-rules-file", "/data/rules.json"]

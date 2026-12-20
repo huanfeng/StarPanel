@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"easypanel/internal/publish"
-	"easypanel/internal/rules"
+	"starpanel/internal/publish"
+	"starpanel/internal/rules"
 )
 
 func TestRuleWebTestsUnsavedWebhookAgainstHTTPSAndLogsTheResult(t *testing.T) {

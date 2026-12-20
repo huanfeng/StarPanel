@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
-	"easypanel/internal/firewall"
-	"easypanel/internal/natpmp"
-	"easypanel/internal/publish"
-	"easypanel/internal/stun"
-	"easypanel/internal/tcpmap"
-	"easypanel/internal/udpmap"
-	"easypanel/internal/upnp"
+	"starpanel/internal/firewall"
+	"starpanel/internal/natpmp"
+	"starpanel/internal/publish"
+	"starpanel/internal/stun"
+	"starpanel/internal/tcpmap"
+	"starpanel/internal/udpmap"
+	"starpanel/internal/upnp"
 )
 
 type mapper interface {
@@ -489,7 +489,7 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 		}
 		var online bool
 		options := upnp.Options{Source: local.Addr(), Gateway: gateway, Protocol: rule.Protocol,
-			Port: local.Port(), Description: "EasyPanel " + rule.Name}
+			Port: local.Port(), Description: "StarPanel " + rule.Name}
 		destination := local.String()
 		if rule.BindOnly {
 			// 只打洞不转发：路由器把外部端口直接转给目标服务（Lucky 的「自定义 UPnP 内部端口」）。

@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"easypanel/internal/publish"
+	"starpanel/internal/publish"
 )
 
 func TestGlobalWebhookSharedByRulesAndCredentialsStayHidden(t *testing.T) {

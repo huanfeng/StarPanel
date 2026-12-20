@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"easypanel/internal/stun"
+	"starpanel/internal/stun"
 )
 
 func TestDirectPunchAndBuiltInSTUN(t *testing.T) {

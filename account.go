@@ -61,7 +61,7 @@ func newStoredAdminAuth(stored *storedCredentials, secureCookie bool) (*adminAut
 // 所以改完账号密码后，当前浏览器的“保持登录”在重启后仍然有效。调用方须持有 a.mu（或在启动阶段独占）。
 func (a *adminAuth) storedBindingKeyLocked() [32]byte {
 	h := sha256.New()
-	h.Write([]byte("easypanel-session-binding-v2\x00"))
+	h.Write([]byte("starpanel-session-binding-v2\x00"))
 	h.Write(a.usernameHash[:])
 	h.Write(a.salt[:])
 	h.Write(a.passwordHash[:])
@@ -208,11 +208,11 @@ func loadAdminAuth(credPath string, secureCookie bool) (*adminAuth, string, erro
 		log.Printf("使用网页“账号设置”保存的管理员账号 %s；忘记密码时删除 %s 并重启，即恢复为环境变量中的初始账号和密码。", stored.Username, credPath)
 		return auth, "", nil
 	}
-	password, err := environmentSecret("EASYPANEL_ADMIN_PASSWORD")
+	password, err := environmentSecret("STARPANEL_ADMIN_PASSWORD")
 	if err != nil {
 		return nil, "", err
 	}
-	auth, err := newAdminAuth(os.Getenv("EASYPANEL_ADMIN_USER"), password, secureCookie)
+	auth, err := newAdminAuth(os.Getenv("STARPANEL_ADMIN_USER"), password, secureCookie)
 	if err != nil {
 		return nil, "", err
 	}

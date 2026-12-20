@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"easypanel/internal/stun"
+	"starpanel/internal/stun"
 )
 
 func TestMappingUsesForwardingPortAndReportsChanges(t *testing.T) {

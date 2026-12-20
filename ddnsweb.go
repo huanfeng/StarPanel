@@ -9,8 +9,8 @@ import (
 	"net/netip"
 	"time"
 
-	"easypanel/internal/ddns"
-	"easypanel/internal/publish"
+	"starpanel/internal/ddns"
+	"starpanel/internal/publish"
 )
 
 //go:embed ddns.html

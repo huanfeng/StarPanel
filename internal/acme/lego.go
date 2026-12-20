@@ -33,7 +33,7 @@ const (
 	cloudflareTTL         = 120 // lego cloudflare 要求的最小 TTL
 	cloudflareHTTPTimeout = 30 * time.Second
 	legoOrderTimeout      = 90 * time.Second
-	userAgent             = "EasyPanel-ACME"
+	userAgent             = "StarPanel-ACME"
 )
 
 var silenceLego sync.Once

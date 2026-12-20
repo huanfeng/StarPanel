@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"easypanel/internal/publish"
+	"starpanel/internal/publish"
 )
 
 // 转发并发上限：默认与 Lucky 一致的 1024，最多 4096。

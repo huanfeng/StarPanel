@@ -71,7 +71,7 @@ type listener struct {
 	done   chan struct{}
 }
 
-const hopHeader = "X-Easypanel-Hop"
+const hopHeader = "X-Starpanel-Hop"
 
 type Manager struct {
 	ctx    context.Context

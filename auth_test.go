@@ -78,7 +78,7 @@ func TestAdminLoginProtectsConsoleAndExpires(t *testing.T) {
 		page = request(http.MethodPost, "/login", form, cookie, "same-origin")
 		expect(page, http.StatusSeeOther)
 		session := page.Result().Cookies()[0]
-		if !session.HttpOnly || !session.Secure || session.SameSite != http.SameSiteStrictMode || session.Name != "__Host-easypanel_session" || session.Path != "/" || session.MaxAge != int(adminSessionLifetime/time.Second) {
+		if !session.HttpOnly || !session.Secure || session.SameSite != http.SameSiteStrictMode || session.Name != "__Host-starpanel_session" || session.Path != "/" || session.MaxAge != int(adminSessionLifetime/time.Second) {
 			t.Fatal("session cookie is missing its security attributes")
 		}
 		return session
@@ -524,7 +524,7 @@ func TestSessionFileAloneCannotVerifyPasswordGuesses(t *testing.T) {
 		t.Fatalf("the session file must not carry a salt that makes guesses verifiable: %s", data)
 	}
 	// 攻击者只有会话文件：用任何已知材料（空密钥、账号哈希、猜测的密码派生值）都算不出绑定值。
-	guessKey, err := pbkdf2.Key(sha256.New, testPassword, append([]byte("easypanel-session-binding-v1\x00"), h.auth.usernameHash[:]...), sessionBindingIterations, sha256.Size)
+	guessKey, err := pbkdf2.Key(sha256.New, testPassword, append([]byte("starpanel-session-binding-v1\x00"), h.auth.usernameHash[:]...), sessionBindingIterations, sha256.Size)
 	if err != nil {
 		t.Fatal(err)
 	}

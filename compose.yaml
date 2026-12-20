@@ -1,5 +1,5 @@
 services:
-  easypanel:
+  starpanel:
     build: .
     network_mode: host
     restart: unless-stopped
@@ -9,16 +9,16 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      EASYPANEL_ADMIN_USER: ${EASYPANEL_ADMIN_USER:?Set EASYPANEL_ADMIN_USER}
-      EASYPANEL_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      STARPANEL_ADMIN_USER: ${STARPANEL_ADMIN_USER:?Set STARPANEL_ADMIN_USER}
+      STARPANEL_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
     secrets:
       - admin_password
     volumes:
-      - easypanel_data:/data
+      - starpanel_data:/data
 
 secrets:
   admin_password:
     file: ./.secrets/admin_password
 
 volumes:
-  easypanel_data:
+  starpanel_data:

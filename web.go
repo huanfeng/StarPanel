@@ -22,15 +22,15 @@ import (
 	"sync"
 	"time"
 
-	"easypanel/internal/acme"
-	"easypanel/internal/ddns"
-	"easypanel/internal/proxy"
-	"easypanel/internal/publish"
-	"easypanel/internal/punch"
-	"easypanel/internal/rules"
-	"easypanel/internal/stun"
-	"easypanel/internal/stunconfig"
-	"easypanel/internal/tcpmap"
+	"starpanel/internal/acme"
+	"starpanel/internal/ddns"
+	"starpanel/internal/proxy"
+	"starpanel/internal/publish"
+	"starpanel/internal/punch"
+	"starpanel/internal/rules"
+	"starpanel/internal/stun"
+	"starpanel/internal/stunconfig"
+	"starpanel/internal/tcpmap"
 )
 
 //go:embed page.html
@@ -221,7 +221,7 @@ func runWeb(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("find rule configuration directory: %w", err)
 		}
-		*rulesFile = filepath.Join(configDir, "easypanel", "rules.json")
+		*rulesFile = filepath.Join(configDir, "starpanel", "rules.json")
 	}
 	tlsMode := "none"
 	if *cert != "" {
@@ -424,7 +424,7 @@ func runWeb(ctx context.Context, args []string) error {
 		}
 		origin = scheme + "://" + app.host
 	}
-	log.Printf("EasyPanel listening on %s, open %s/", listener.Addr(), origin)
+	log.Printf("StarPanel listening on %s, open %s/", listener.Addr(), origin)
 	return serveHTTP(ctx, listener, app.routes(), *cert, *keyFile)
 }
 

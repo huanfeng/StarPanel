@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"easypanel/internal/publish"
+	"starpanel/internal/publish"
 )
 
 func TestWebhookCredentialsAreWriteOnlyAndPreservedOnUnchangedURL(t *testing.T) {

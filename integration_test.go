@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"easypanel/internal/rules"
+	"starpanel/internal/rules"
 )
 
 func TestRuleIntegrationRequiresBearerAndReturnsOnlyScopedEndpoint(t *testing.T) {
@@ -87,8 +87,8 @@ func TestRuleIntegrationRequiresBearerAndReturnsOnlyScopedEndpoint(t *testing.T)
 
 // 非回环监听必须使用 TLS：没有提供证书时自动生成自签名证书，而不是退回明文 HTTP 或拒绝启动。
 func TestManagementGeneratesSelfSignedTLSOutsideLoopback(t *testing.T) {
-	t.Setenv("EASYPANEL_ADMIN_USER", "admin")
-	t.Setenv("EASYPANEL_ADMIN_PASSWORD", "a-long-enough-password")
+	t.Setenv("STARPANEL_ADMIN_USER", "admin")
+	t.Setenv("STARPANEL_ADMIN_PASSWORD", "a-long-enough-password")
 	rulesFile := filepath.Join(t.TempDir(), "rules.json")
 	// 192.0.2.1 属于 TEST-NET，本机无法绑定，因此启动会在监听阶段失败；
 	// 这里只关心 TLS 校验已通过并且证书已准备好。

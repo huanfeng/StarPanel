@@ -78,7 +78,7 @@ func start(ctx context.Context, opts Options, locate locator, report func(error)
 		return nil, errors.New("UPnP 网关必须是 IPv4 地址")
 	}
 	if opts.Description == "" {
-		opts.Description = "EasyPanel"
+		opts.Description = "StarPanel"
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	lease := &Lease{cancel: cancel, done: make(chan struct{})}
