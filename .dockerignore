@@ -8,3 +8,6 @@
 !*.ico
 !internal/
 !internal/**
+!web/
+!web/dist/
+!web/dist/**

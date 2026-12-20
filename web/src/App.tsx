@@ -1,0 +1,103 @@
+import { QueryClient, QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
+import { MotionConfig } from 'motion/react'
+import { useEffect } from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { Toaster, toast } from 'sonner'
+import { Activity, Gauge, Globe, Network, Route as RouteIcon, Server, Settings, ShieldCheck } from 'lucide-react'
+import { AppShell, Logo, SidebarAccount, TooltipProvider, type NavGroup } from '@star/ui'
+import { api, ApiError, logout, setUnauthorizedHandler, type SessionInfo } from './lib/api'
+import Login from './pages/Login'
+import Overview from './pages/Overview'
+import SettingsPage from './pages/Settings'
+import Pending from './pages/Pending'
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2, refetchOnWindowFocus: true, staleTime: 3000 },
+  },
+})
+
+export const NAV: NavGroup[] = [
+  { items: [{ to: '/', label: '概览', icon: Gauge, end: true }] },
+  {
+    title: '网络',
+    items: [
+      { to: '/traversal', label: 'STUN 穿透', icon: Network },
+      { to: '/forward', label: '端口转发', icon: RouteIcon },
+      { to: '/ddns', label: '动态域名', icon: Globe },
+    ],
+  },
+  {
+    title: 'Web 服务',
+    items: [
+      { to: '/proxy', label: '反向代理', icon: Server },
+      { to: '/certs', label: '证书', icon: ShieldCheck },
+    ],
+  },
+  {
+    title: '系统',
+    items: [
+      { to: '/diagnostics', label: '网络诊断', icon: Activity },
+      { to: '/settings', label: '设置', icon: Settings },
+    ],
+  },
+]
+
+function Account({ username }: { username: string }) {
+  const out = useMutation({
+    mutationFn: logout,
+    onSuccess: () => {
+      queryClient.clear()
+      window.location.replace(`${import.meta.env.BASE_URL}login`)
+    },
+    onError: (e: Error) => toast.error(e.message),
+  })
+  return <SidebarAccount username={username} onLogout={() => out.mutate()} pending={out.isPending} />
+}
+
+function Shell() {
+  const session = useQuery({ queryKey: ['session'], queryFn: () => api<SessionInfo>('/api/session'), staleTime: Infinity })
+  if (session.error instanceof ApiError && session.error.status === 401) return <Navigate to="/login" replace />
+  return <AppShell brand={<Logo name="StarPanel" />} nav={NAV} sidebarFooter={session.data ? <Account username={session.data.username} /> : null} />
+}
+
+function Routing() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      queryClient.clear()
+      navigate('/login', { replace: true })
+    })
+  }, [navigate])
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route element={<Shell />}>
+        <Route index element={<Overview />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/traversal" element={<Pending title="STUN 穿透" legacy="/traversal" />} />
+        <Route path="/forward" element={<Pending title="端口转发" legacy="/forward" />} />
+        <Route path="/ddns" element={<Pending title="动态域名" legacy="/ddns" />} />
+        <Route path="/proxy" element={<Pending title="反向代理" legacy="/proxy" />} />
+        <Route path="/certs" element={<Pending title="证书" legacy="/certs" />} />
+        <Route path="/diagnostics" element={<Pending title="网络诊断" legacy="/diagnostics" />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  )
+}
+
+export default function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <MotionConfig reducedMotion="user">
+        <TooltipProvider>
+          <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+            <Routing />
+          </BrowserRouter>
+          <Toaster richColors position="top-center" />
+        </TooltipProvider>
+      </MotionConfig>
+    </QueryClientProvider>
+  )
+}

@@ -24,3 +24,7 @@
 /deploy/rootfs/
 /rules.json.webhook.json
 /.local/
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+/web/*.tsbuildinfo

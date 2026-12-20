@@ -271,7 +271,24 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if isSPAPath(r.URL.Path) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			// 新版前端的静态文件不含任何数据，未登录也可加载（登录页本身就在其中）；数据接口仍需登录。
+			next.ServeHTTP(w, r)
+			return
+		}
 		id, session, authenticated := a.session(r)
+		if r.URL.Path == "/api/login" {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				adminMethodNotAllowed(w)
+				return
+			}
+			// 新版前端的登录页：下发登录 CSRF（同时写入 Cookie），提交时随表单带回 POST /login。
+			csrf := rand.Text()
+			a.setCookie(w, "login", csrf, loginFormLifetime)
+			w.Header().Set("Cache-Control", "no-store")
+			writeRuleJSON(w, http.StatusOK, map[string]any{"csrf": csrf, "authenticated": authenticated})
+			return
+		}
 		if r.URL.Path == "/login" {
 			switch r.Method {
 			case http.MethodGet, http.MethodHead:
@@ -314,7 +331,7 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 		}
 		if r.URL.Path == "/api/session" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			w.Header().Set("Cache-Control", "no-store")
-			writeRuleJSON(w, http.StatusOK, map[string]string{"csrf": session.csrf})
+			writeRuleJSON(w, http.StatusOK, map[string]string{"csrf": session.csrf, "username": a.currentUsername()})
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -333,6 +350,21 @@ func parseAdminForm(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// wantsJSON 表示请求来自新版前端（fetch 提交，期望 JSON 而不是跳转或表单页）。
+func wantsJSON(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "application/json")
+}
+
+// loginFailed 回复登录失败：新版前端收到 JSON 错误（登录 CSRF Cookie 保持不变，可直接重试），
+// 旧表单页重新渲染并换发登录 CSRF。
+func (a *adminAuth) loginFailed(w http.ResponseWriter, r *http.Request, status int, message string) {
+	if wantsJSON(r) {
+		writeRuleJSON(w, status, map[string]string{"error": message})
+		return
+	}
+	a.showLogin(w, status, message)
 }
 
 func (a *adminAuth) showLogin(w http.ResponseWriter, status int, message string) {
@@ -358,7 +390,7 @@ func (a *adminAuth) login(w http.ResponseWriter, r *http.Request) {
 	}
 	formCookie, err := r.Cookie(a.cookieName("login"))
 	if err != nil || formCookie.Value == "" || subtle.ConstantTimeCompare([]byte(formCookie.Value), []byte(r.PostForm.Get("csrf"))) != 1 {
-		a.showLogin(w, http.StatusForbidden, "登录页面已失效，请重新登录。")
+		a.loginFailed(w, r, http.StatusForbidden, "登录页面已失效，请重新登录。")
 		return
 	}
 	select {
@@ -366,24 +398,24 @@ func (a *adminAuth) login(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-a.workers }()
 	default:
 		w.Header().Set("Retry-After", "2")
-		a.showLogin(w, http.StatusTooManyRequests, "登录请求过多，请稍后再试。")
+		a.loginFailed(w, r, http.StatusTooManyRequests, "登录请求过多，请稍后再试。")
 		return
 	}
 	if delay := a.limitLogin(r.RemoteAddr); delay > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(delay))
-		a.showLogin(w, http.StatusTooManyRequests, "登录请求过多，请稍后再试。")
+		a.loginFailed(w, r, http.StatusTooManyRequests, "登录请求过多，请稍后再试。")
 		return
 	}
 	username := sha256.Sum256([]byte(r.PostForm.Get("username")))
 	password := r.PostForm.Get("password")
 	if len(password) > 1024 {
-		a.showLogin(w, http.StatusUnauthorized, "账号或密码错误。")
+		a.loginFailed(w, r, http.StatusUnauthorized, "账号或密码错误。")
 		return
 	}
 	wantUser, wantHash, salt := a.credentials()
 	derived, err := pbkdf2.Key(sha256.New, password, salt[:], adminPasswordIterations, sha256.Size)
 	if err != nil || (subtle.ConstantTimeCompare(username[:], wantUser[:])&subtle.ConstantTimeCompare(derived, wantHash[:])) != 1 {
-		a.showLogin(w, http.StatusUnauthorized, "账号或密码错误。")
+		a.loginFailed(w, r, http.StatusUnauthorized, "账号或密码错误。")
 		return
 	}
 	if id, _, authenticated := a.session(r); authenticated {
@@ -396,6 +428,10 @@ func (a *adminAuth) login(w http.ResponseWriter, r *http.Request) {
 	}
 	a.setCookie(w, "session", a.createSession(lifetime), lifetime)
 	a.setCookie(w, "login", "", -1)
+	if wantsJSON(r) {
+		writeRuleJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -428,9 +464,9 @@ func (a *adminAuth) logout(w http.ResponseWriter, r *http.Request, id [32]byte, 
 		if !parseAdminForm(w, r) {
 			return
 		}
-		wantsJSON := strings.Contains(r.Header.Get("Accept"), "application/json")
+		jsonReply := wantsJSON(r)
 		if subtle.ConstantTimeCompare([]byte(session.csrf), []byte(r.PostForm.Get("csrf"))) != 1 {
-			if wantsJSON {
+			if jsonReply {
 				writeRuleJSON(w, http.StatusForbidden, map[string]string{"error": "操作页面已失效，请刷新后重试。"})
 				return
 			}
@@ -443,7 +479,7 @@ func (a *adminAuth) logout(w http.ResponseWriter, r *http.Request, id [32]byte, 
 			a.removeSession(id)
 		}
 		a.setCookie(w, "session", "", -1)
-		if wantsJSON {
+		if jsonReply {
 			writeRuleJSON(w, http.StatusOK, map[string]string{"redirect": "/login"})
 			return
 		}

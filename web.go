@@ -431,6 +431,9 @@ func runWeb(ctx context.Context, args []string) error {
 func (a *webApp) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+diagnosticsPath, a.diagnostics)
+	spa := spaHandler()
+	mux.Handle("GET "+spaPrefix, spa)
+	mux.Handle("GET "+strings.TrimSuffix(spaPrefix, "/"), spa)
 	pageRoutes(mux)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -497,7 +500,7 @@ func (a *webApp) routes() http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if r.Host != a.host {

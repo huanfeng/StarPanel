@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 一键部署：本机交叉编译 → 上传 → 重建容器 → 健康检查，失败自动回滚。
+# 一键部署：本机构建前端与交叉编译 → 上传 → 重建容器 → 健康检查，失败自动回滚。
 # 默认只部署到测试实例；加 -p 才更新正在使用的生产实例。
 # 用法：scripts/deploy.sh [-p] [-t] [-n]
 #   -p 部署到生产  -t 先跑 go test  -n 只构建上传不重启（演练）
@@ -18,7 +18,9 @@ if [ "$prod" = 1 ]; then DEPLOY_DIR=$PROD_DIR; target="生产"; else DEPLOY_DIR=
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 remote() { ssh -o ConnectTimeout=10 "$DEPLOY_HOST" "cd '$DEPLOY_DIR' && $*"; }
 
-[ "$run_tests" = 1 ] && { say "go test ./..."; go test ./...; }
+say "构建前端（web/）"
+(cd web && pnpm install --frozen-lockfile --silent && pnpm build >/dev/null)
+[ "$run_tests" = 1 ] && { say "go test ./... 与前端测试"; go test ./...; (cd web && pnpm test --silent); }
 
 commit=$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- || echo "+dirty")
 out=$(mktemp -d)/starpanel
