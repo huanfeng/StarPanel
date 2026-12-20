@@ -10,6 +10,7 @@ import Login from './pages/Login'
 import Overview from './pages/Overview'
 import SettingsPage from './pages/Settings'
 import Pending from './pages/Pending'
+import RulesPage from './pages/rules/RulesPage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -75,8 +76,8 @@ function Routing() {
       <Route element={<Shell />}>
         <Route index element={<Overview />} />
         <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/traversal" element={<Pending title="STUN 穿透" legacy="/traversal" />} />
-        <Route path="/forward" element={<Pending title="端口转发" legacy="/forward" />} />
+        <Route path="/traversal" element={<RulesPage key="stun" mode="stun" />} />
+        <Route path="/forward" element={<RulesPage key="forward" mode="forward" />} />
         <Route path="/ddns" element={<Pending title="动态域名" legacy="/ddns" />} />
         <Route path="/proxy" element={<Pending title="反向代理" legacy="/proxy" />} />
         <Route path="/certs" element={<Pending title="证书" legacy="/certs" />} />
