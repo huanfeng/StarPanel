@@ -24,8 +24,8 @@ interface StunSnapshot {
 
 const PROTOS: Proto[] = ['tcp', 'udp']
 const HELP: Record<Proto, string> = {
-  tcp: '支持 TCP 的公共服务器很少,默认列表都用 80 端口,避开运营商对 3478 端口的封锁。',
-  udp: 'UDP 服务器较多,保留几个稳定的即可;国内服务器延迟更低。',
+  tcp: '支持 TCP 的公共服务器很少。按顺序逐个尝试(每个最多等 3 秒),延迟低的国内服务器应放在最前;默认列表以国内实测可用的服务器开头,境外服务器作备份。',
+  udp: '按列表顺序采用结果,国内服务器放在前面延迟更低。默认列表是国内实测可用的一组;从在线列表导入的多为境外服务器,延迟较高且部分不稳定。',
 }
 const lines = (text: string) =>
   text
