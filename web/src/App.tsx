@@ -9,9 +9,11 @@ import { api, ApiError, logout, setUnauthorizedHandler, type SessionInfo } from 
 import Login from './pages/Login'
 import Overview from './pages/Overview'
 import SettingsPage from './pages/Settings'
-import Pending from './pages/Pending'
 import RulesPage from './pages/rules/RulesPage'
 import DdnsPage from './pages/ddns/DdnsPage'
+import ProxyPage from './pages/ProxyPage'
+import CertsPage from './pages/CertsPage'
+import DiagnosticsPage from './pages/DiagnosticsPage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -80,9 +82,9 @@ function Routing() {
         <Route path="/traversal" element={<RulesPage key="stun" mode="stun" />} />
         <Route path="/forward" element={<RulesPage key="forward" mode="forward" />} />
         <Route path="/ddns" element={<DdnsPage />} />
-        <Route path="/proxy" element={<Pending title="反向代理" legacy="/proxy" />} />
-        <Route path="/certs" element={<Pending title="证书" legacy="/certs" />} />
-        <Route path="/diagnostics" element={<Pending title="网络诊断" legacy="/diagnostics" />} />
+        <Route path="/proxy" element={<ProxyPage />} />
+        <Route path="/certs" element={<CertsPage />} />
+        <Route path="/diagnostics" element={<DiagnosticsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

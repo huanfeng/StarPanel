@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -95,4 +96,64 @@ func diagnosticTCPFixture(t *testing.T, mapping string) string {
 		}
 	}()
 	return listener.Addr().String()
+}
+
+func TestDiagnosticAPIStartsProbeAndReportsState(t *testing.T) {
+	china := diagnosticTCPFixture(t, "223.5.5.5:45211")
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store, err := stunconfig.Open(path, []string{china}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &webApp{ctx: t.Context(), cfg: webConfig{network: "udp4"}, host: "127.0.0.1:8789", csrf: "diag-csrf", stunSettings: store}
+	handler := app.routes()
+	send := func(method, path, csrf, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://"+app.host+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	if w := send(http.MethodPost, "/api/diagnostics/probe-tcp", "wrong", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("bad CSRF: status %d", w.Code)
+	}
+	if w := send(http.MethodPost, "/api/diagnostics/probe-config", "diag-csrf", `{"protocol":"tcp","source":"nope"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("bad source: status %d %s", w.Code, w.Body)
+	}
+	body := `{"protocol":"tcp","source":"custom","servers":["` + china + `"]}`
+	if w := send(http.MethodPost, "/api/diagnostics/probe-config", "diag-csrf", body); w.Code != http.StatusAccepted {
+		t.Fatalf("probe-config: status %d %s", w.Code, w.Body)
+	}
+	app.jobs.Wait()
+	w := send(http.MethodGet, "/api/diagnostics", "", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("state: status %d", w.Code)
+	}
+	var state struct {
+		Busy string `json:"busy"`
+		TCP  struct {
+			Responded int               `json:"responded"`
+			Endpoints []string          `json:"endpoints"`
+			Regions   map[string]string `json:"regions"`
+			Picks     struct {
+				Custom bool `json:"custom"`
+				Count  int  `json:"count"`
+			} `json:"picks"`
+		} `json:"tcp"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.Busy != "" || state.TCP.Responded != 1 || !slices.Equal(state.TCP.Endpoints, []string{"223.5.5.5:45211"}) {
+		t.Fatalf("unexpected state: %+v", state)
+	}
+	if state.TCP.Regions["223.5.5.5:45211"] != "CN" || !state.TCP.Picks.Custom || state.TCP.Picks.Count != 1 {
+		t.Fatalf("unexpected regions or picks: %+v", state.TCP)
+	}
+	if w := send(http.MethodPost, "/api/diagnostics/punch", "diag-csrf", `{"role":"A","code":"x"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("punch without rendezvous: status %d", w.Code)
+	}
 }

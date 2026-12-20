@@ -472,6 +472,7 @@ func (a *webApp) routes() http.Handler {
 		_ = json.NewEncoder(w).Encode(snapshot)
 	})
 	mux.HandleFunc("POST /action", a.action)
+	a.diagnosticAPIRoutes(mux)
 	if a.features != nil {
 		a.featureRoutes(mux)
 	}

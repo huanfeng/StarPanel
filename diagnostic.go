@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/netip"
 	"time"
@@ -87,41 +88,53 @@ func (a *webApp) diagnosticChoices() (tcp, udp diagnosticChoices) {
 }
 
 func (a *webApp) startDiagnostic(w http.ResponseWriter, r *http.Request) bool {
-	action := r.PostForm.Get("action")
-	protocol := "udp"
+	conflict, err := a.runDiagnostic(r.PostForm.Get("action"), r.PostForm.Get("protocol"), r.PostForm.Get("source"), r.PostForm["server"])
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	if conflict {
+		http.Redirect(w, r, diagnosticsPath+"?busy=1", http.StatusSeeOther)
+		return false
+	}
+	return true
+}
+
+// runDiagnostic 启动 UDP/TCP 网络检测；probe-config 先保存诊断服务器选择（source 为 inherit 或 custom）。
+// 已有其它任务在运行时返回 conflict（同一项检测正在运行视为已启动）。
+func (a *webApp) runDiagnostic(action, protocol, source string, servers []string) (conflict bool, err error) {
 	switch action {
+	case "probe":
+		protocol = "udp"
 	case "probe-tcp":
 		protocol = "tcp"
 	case "probe-config":
-		protocol = r.PostForm.Get("protocol")
 		if (protocol != "udp" && protocol != "tcp") || a.stunSettings == nil {
-			http.Error(w, "无效的诊断协议", http.StatusBadRequest)
-			return false
+			return false, errors.New("无效的诊断协议")
 		}
 		var selected *[]string
-		switch r.PostForm.Get("source") {
+		switch source {
 		case "inherit":
 		case "custom":
-			servers := append([]string{}, r.PostForm["server"]...)
-			selected = &servers
+			list := append([]string{}, servers...)
+			selected = &list
 		default:
-			http.Error(w, "请选择诊断服务器来源", http.StatusBadRequest)
-			return false
+			return false, errors.New("请选择诊断服务器来源")
 		}
 		if err := a.stunSettings.SetDiagnostic(protocol, selected); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return false
+			return false, err
 		}
+	default:
+		return false, errors.New("未知的诊断操作")
 	}
 	label, run := probeJob, a.probe
 	if protocol == "tcp" {
 		label, run = tcpProbeJob, a.probeTCP
 	}
 	if active := a.start(label, run); active != "" && (active != label || action == "probe-config") {
-		http.Redirect(w, r, diagnosticsPath+"?busy=1", http.StatusSeeOther)
-		return false
+		return true, nil
 	}
-	return true
+	return false, nil
 }
 
 func (a *webApp) probeTCP() {
