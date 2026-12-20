@@ -323,8 +323,9 @@ export function visibility(d: Draft, mode: RuleMode, simple: boolean) {
   const bindOnly = stun && d.bind_only
   const upnpTarget = bindOnly && d.upnp
   const useGlobal = stun && d.webhook_global
-  const hasURL = stun && !useGlobal && d.webhook_url.trim() !== ''
-  const custom = hasURL && d.webhook_method !== ''
+  // 不使用全局配置时,Webhook 的全部参数一开始就显示(不必先填地址)
+  const ownWebhook = stun && !useGlobal
+  const custom = ownWebhook && d.webhook_method !== ''
   return {
     stun,
     tcp,
@@ -336,7 +337,7 @@ export function visibility(d: Draft, mode: RuleMode, simple: boolean) {
     delivery: stun || tcp,
     publicHost: stun && tcp,
     useGlobal,
-    hasURL,
+    ownWebhook,
     custom,
     hasBody: custom && d.webhook_method !== 'GET' && d.webhook_method !== 'HEAD',
     matchBody: custom && d.webhook_method !== 'HEAD',

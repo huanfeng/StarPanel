@@ -398,7 +398,7 @@ export function RuleEditor({
                   label="Webhook 请求地址"
                   hint={
                     <>
-                      留空停用。地址、请求体和自定义请求头可使用{' '}
+                      留空停用(下面的参数不会保存)。地址、请求体和自定义请求头可使用{' '}
                       {VARS.map((x, i) => (
                         <span key={x}>
                           {i > 0 && '、'}
@@ -411,7 +411,7 @@ export function RuleEditor({
                 >
                   <Input {...text('webhook_url')} inputMode="url" maxLength={4096} placeholder="https://updates.example.com/api/set(也支持内网 http://)" />
                 </Field>
-                {v.hasURL && (
+                {v.ownWebhook && (
                   <Field label="请求方式">
                     <Select
                       value={d.webhook_method || LEGACY}
@@ -438,8 +438,8 @@ export function RuleEditor({
                     当前使用 HTTP:请求内容(含 Token 和请求头)以明文传输,仅建议用于可信的局域网接口。
                   </p>
                 )}
-                {v.hasURL && !v.custom && <p className="text-xs text-muted">使用内置 JSON 格式和进程级认证。选择自定义请求方式可配置模板和重试。</p>}
-                {v.hasURL && (
+                {v.ownWebhook && !v.custom && <p className="text-xs text-muted">使用内置 JSON 格式和进程级认证。选择自定义请求方式可配置模板和重试。</p>}
+                {v.ownWebhook && (
                   <details className="rounded-xl border border-border px-4 py-3">
                     <summary className="cursor-pointer text-sm font-medium">测试发送</summary>
                     <div className="mt-3 grid gap-3">
@@ -463,7 +463,13 @@ export function RuleEditor({
                             placeholder="198.51.100.1:12345"
                           />
                         </Field>
-                        <Button onClick={() => test.mutate(testKey)} loading={test.isPending} disabled={save.isPending} className="mb-6">
+                        <Button
+                          onClick={() => test.mutate(testKey)}
+                          loading={test.isPending}
+                          disabled={save.isPending || !d.webhook_url.trim()}
+                          tooltip={d.webhook_url.trim() ? undefined : '请先填写请求地址'}
+                          className="mb-6"
+                        >
                           {test.isPending ? '正在发送…' : '发送测试请求'}
                         </Button>
                       </div>

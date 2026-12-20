@@ -212,7 +212,7 @@ func featureOff(w http.ResponseWriter) {
 
 func (a *webApp) featureRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/features", func(w http.ResponseWriter, _ *http.Request) {
-		writeRuleJSON(w, http.StatusOK, map[string]any{"csrf": a.csrf, "features": a.features.List()})
+		writeRuleJSON(w, http.StatusOK, map[string]any{"csrf": a.csrf, "features": a.featureList()})
 	})
 	mux.HandleFunc("PUT /api/features/{name}", func(w http.ResponseWriter, r *http.Request) {
 		if !a.allowMutation(w, r) {
@@ -233,8 +233,63 @@ func (a *webApp) featureRoutes(mux *http.ServeMux) {
 			writeRuleJSON(w, status, map[string]string{"error": err.Error()})
 			return
 		}
-		writeRuleJSON(w, http.StatusOK, map[string]any{"features": a.features.List()})
+		writeRuleJSON(w, http.StatusOK, map[string]any{"features": a.featureList()})
 	})
+}
+
+// featureView 在开关状态之外附带正在运行的条目数（已启用的规则、任务、站点、证书），
+// 页面据此在关闭功能前提示会中断哪些服务。
+type featureView struct {
+	featureInfo
+	Active int `json:"active"`
+}
+
+func (a *webApp) featureList() []featureView {
+	infos := a.features.List()
+	views := make([]featureView, len(infos))
+	for i, f := range infos {
+		views[i] = featureView{featureInfo: f, Active: a.activeItems(f.Name)}
+	}
+	return views
+}
+
+func (a *webApp) activeItems(feature string) int {
+	count := 0
+	switch feature {
+	case featureRules:
+		if m := a.rulesM(); m != nil {
+			for _, v := range m.List() {
+				if v.Rule.Enabled {
+					count++
+				}
+			}
+		}
+	case featureDDNS:
+		if m := a.ddnsM(); m != nil {
+			for _, v := range m.List() {
+				if v.Task.Enabled {
+					count++
+				}
+			}
+		}
+	case featureProxy:
+		if m := a.proxyM(); m != nil {
+			for _, v := range m.List() {
+				if v.Site.Enabled {
+					count++
+				}
+			}
+		}
+	case featureACME:
+		if m := a.acmeM(); m != nil {
+			for _, v := range m.List() {
+				if v.Cert.Enabled {
+					count++
+				}
+			}
+		}
+	}
+	return count
 }
 
 // registerFeatures 把各管理器的创建与销毁接入开关中心。

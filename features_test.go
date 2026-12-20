@@ -1,11 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"starpanel/internal/rules"
 )
 
 func TestFeatureHubDefaultsAndPersistence(t *testing.T) {
@@ -84,6 +88,33 @@ func TestDisabledFeaturesAnswerWithoutManagers(t *testing.T) {
 		w := sendRuleWebTestRequest(handler, http.MethodPost, app.host, path, app.csrf, `{}`)
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"disabled":true`) {
 			t.Fatalf("POST %s while disabled: %d %s", path, w.Code, w.Body)
+		}
+	}
+}
+
+func TestFeatureListCountsActiveItems(t *testing.T) {
+	opts := rules.Options{Path: filepath.Join(t.TempDir(), "rules.json"), Admin: netip.MustParseAddrPort("127.0.0.1:8789")}
+	app := newRuleWebTestApp(t, opts)
+	app.features, _ = openFeatureHub("")
+	handler := app.routes()
+	for _, body := range []string{
+		`{"name":"on","enabled":true,"mode":"forward","protocol":"tcp","listen":"127.0.0.1:0","target":"127.0.0.1:8080"}`,
+		`{"name":"off","enabled":false,"mode":"forward","protocol":"tcp","listen":"127.0.0.1:0","target":"127.0.0.1:8081"}`,
+	} {
+		if w := sendRuleWebTestRequest(handler, http.MethodPost, app.host, "/api/rules", app.csrf, body); w.Code != http.StatusCreated && w.Code != http.StatusOK {
+			t.Fatalf("create rule: %d %s", w.Code, w.Body)
+		}
+	}
+	w := sendRuleWebTestRequest(handler, http.MethodGet, app.host, "/api/features", "", "")
+	var list struct {
+		Features []featureView `json:"features"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range list.Features {
+		if want := map[string]int{featureRules: 1}[f.Name]; f.Active != want {
+			t.Fatalf("%s active = %d, want %d", f.Name, f.Active, want)
 		}
 	}
 }

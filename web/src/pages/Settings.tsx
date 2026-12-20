@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Button, Card, Field, Input, Switch, TopBar } from '@star/ui'
+import { Button, Card, Field, Input, Switch, TopBar, useConfirm } from '@star/ui'
 import { Tabs } from '../components/Tabs'
 import { api } from '../lib/api'
 
@@ -10,6 +10,8 @@ interface Feature {
   name: string
   label: string
   enabled: boolean
+  /** 正在运行的条目数(已启用的规则、任务、站点、证书) */
+  active?: number
 }
 
 const FEATURE_HINTS: Record<string, string> = {
@@ -19,10 +21,18 @@ const FEATURE_HINTS: Record<string, string> = {
   acme: '自动签发和续期 HTTPS 证书,供反向代理等使用。',
 }
 const FEATURE_PAGES: Record<string, string> = { rules: '/traversal', ddns: '/ddns', proxy: '/proxy', acme: '/certs' }
+const FEATURE_UNITS: Record<string, string> = { rules: '条规则', ddns: '个任务', proxy: '个站点', acme: '张证书' }
+const FEATURE_EFFECTS: Record<string, string> = {
+  rules: '所有穿透与转发会立即停止,依赖这些端口的服务将无法访问。',
+  ddns: '域名解析不再随 IP 变化更新。',
+  proxy: '反代监听会关闭,所有站点将无法访问。',
+  acme: '证书不再自动续期,到期后 HTTPS 访问会报错。',
+}
 
 function Features() {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: ['features'], queryFn: () => api<{ features: Feature[] }>('/api/features') })
+  const { confirm: ask, confirmNode } = useConfirm()
   const toggle = useMutation({
     mutationFn: (f: Feature) => api<{ features: Feature[] }>(`/api/features/${encodeURIComponent(f.name)}`, { method: 'PUT', body: { enabled: !f.enabled } }),
     onSuccess: (data, f) => {
@@ -32,8 +42,24 @@ function Features() {
     },
     onError: (e: Error) => toast.error(e.message),
   })
+  // 关闭仍有条目在运行的功能会中断服务,先确认;打开不影响任何东西,直接执行
+  async function flip(f: Feature) {
+    const active = f.active ?? 0
+    if (f.enabled && active > 0) {
+      const name = f.label || f.name
+      const ok = await ask({
+        title: `关闭${name}?`,
+        body: `当前有 ${active} ${FEATURE_UNITS[f.name] ?? '项'}正在运行。${FEATURE_EFFECTS[f.name] ?? ''}配置会保留,重新打开即可恢复。`,
+        confirmLabel: '关闭',
+        danger: true,
+      })
+      if (!ok) return
+    }
+    toggle.mutate(f)
+  }
   return (
     <div className="grid gap-3">
+      {confirmNode}
       <p className="text-sm text-muted">关闭后已有配置会保留,重新打开即可继续使用。</p>
       <Card className="divide-y divide-border">
         {(q.data?.features ?? []).map((f) => (
@@ -44,8 +70,10 @@ function Features() {
               </Link>
               <p className="text-sm text-muted">{FEATURE_HINTS[f.name] ?? ''}</p>
             </div>
-            <span className="hidden text-sm text-muted sm:inline">{f.enabled ? '已开启' : '已关闭'}</span>
-            <Switch checked={f.enabled} disabled={toggle.isPending} aria-label={`${f.label || f.name}功能开关`} onCheckedChange={() => toggle.mutate(f)} />
+            <span className="hidden text-sm text-muted sm:inline">
+              {f.enabled ? (f.active ? `运行中 · ${f.active} ${FEATURE_UNITS[f.name] ?? '项'}` : '已开启') : '已关闭'}
+            </span>
+            <Switch checked={f.enabled} disabled={toggle.isPending} aria-label={`${f.label || f.name}功能开关`} onCheckedChange={() => void flip(f)} />
           </div>
         ))}
         {q.isLoading && <p className="px-4 py-3 text-sm text-muted">正在读取…</p>}
