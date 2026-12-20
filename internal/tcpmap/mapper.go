@@ -26,15 +26,17 @@ const (
 )
 
 type Config struct {
-	Listen       string
-	Target       string
-	Servers      []string
-	Keepalive    string
-	Interval     time.Duration
-	CertFile     string
-	KeyFile      string
-	BindOnly     bool
-	ForwardOnly  bool
+	Listen      string
+	Target      string
+	Servers     []string
+	Keepalive   string
+	Interval    time.Duration
+	CertFile    string
+	KeyFile     string
+	BindOnly    bool
+	ForwardOnly bool
+	// DualStack 让转发监听 [::] 时同时接收 IPv4（仅 ForwardOnly）。
+	DualStack    bool
 	Activity     func(string)
 	ProbeStarted func(reason string)
 	ProbeAttempt func(server string, attempt int, err error)
@@ -62,6 +64,20 @@ type Mapper struct {
 	workers  sync.WaitGroup
 	check    chan struct{}
 	servers  atomic.Pointer[[]string]
+}
+
+// ListenNetwork 按监听地址选择 tcp4/tcp6（udp 同理）；双栈监听 [::] 时用不带后缀的网络，
+// Go 会关闭 IPV6_V6ONLY，同一个套接字同时接收 IPv4（映射为 ::ffff:a.b.c.d）和 IPv6。
+func ListenNetwork(base, listen string, dual bool) string {
+	addr, err := netip.ParseAddrPort(listen)
+	switch {
+	case err != nil || addr.Addr().Is4():
+		return base + "4"
+	case dual:
+		return base
+	default:
+		return base + "6"
+	}
 }
 
 func Start(parent context.Context, cfg Config, report func(context.Context, Report)) (*Mapper, error) {
@@ -110,7 +126,7 @@ func Start(parent context.Context, cfg Config, report func(context.Context, Repo
 		local = net.TCPAddrFromAddrPort(addr)
 	} else {
 		if cfg.ForwardOnly {
-			listener, err = (&net.ListenConfig{}).Listen(parent, "tcp4", cfg.Listen)
+			listener, err = (&net.ListenConfig{}).Listen(parent, ListenNetwork("tcp", cfg.Listen, cfg.DualStack), cfg.Listen)
 		} else {
 			listener, err = listenShared(parent, cfg.Listen)
 		}

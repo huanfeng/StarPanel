@@ -379,8 +379,9 @@ func Interfaces() []Interface {
 		addrs, _ := iface.Addrs()
 		item := Interface{Name: iface.Name}
 		for _, addr := range addrs {
+			// IPv4 全部列出；IPv6 只列可对外的全局地址（链路本地地址需要带网卡区域，不能直接监听）。
 			prefix, err := netip.ParsePrefix(addr.String())
-			if err == nil && prefix.Addr().Is4() {
+			if err == nil && (prefix.Addr().Is4() || prefix.Addr().IsGlobalUnicast()) {
 				item.Addresses = append(item.Addresses, prefix.Addr().String())
 			}
 		}

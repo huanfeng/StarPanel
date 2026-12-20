@@ -25,6 +25,8 @@ export interface Rule extends WebhookFields {
   mode: RuleMode
   protocol: Protocol
   listen: string
+  /** 转发规则的监听协议族:省略为 IPv4 */
+  ip_version?: IPVersion
   interface: string
   target: string
   bind_only: boolean
@@ -134,6 +136,14 @@ export const LOG_KINDS: Record<RuleMode, Record<string, string>> = {
 
 // ───── 地址 ─────
 
+export type IPVersion = '' | 'ipv6' | 'dual'
+export const IP_VERSIONS: Record<IPVersion, string> = { '': 'IPv4', ipv6: 'IPv6', dual: 'IPv4 + IPv6' }
+
+/** 方括号里的 IPv6 字面量(如 [2001:db8::1]);不细查分段,最终由后端校验。 */
+export function bracketIPv6(value: string): boolean {
+  return /^\[[0-9a-fA-F:.]*:[0-9a-fA-F:.]*\]$/.test(value)
+}
+
 export function ipv4(value: string): boolean {
   const parts = value.split('.')
   return parts.length === 4 && parts.every((p) => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255)
@@ -145,11 +155,14 @@ export function endpoint(value: string): { host: string; port: number } | null {
   return { host: m[1]!, port: Number(m[2]) }
 }
 
-/** 0.0.0.0 表示自动选择默认出口网卡,端口 0 表示随机端口。 */
-export function listenLabel(value: string): string {
+/** 0.0.0.0 表示自动选择默认出口网卡,[::] 表示所有 IPv6(双栈时含 IPv4)地址,端口 0 表示随机端口。 */
+export function listenLabel(value: string, version: IPVersion = ''): string {
   const l = endpoint(value ?? '')
-  if (!l || l.host !== '0.0.0.0') return value
-  return l.port ? `自动:${l.port}` : '自动'
+  if (!l) return value
+  const port = l.port ? `:${l.port}` : ''
+  if (l.host === '0.0.0.0') return l.port ? `自动${port}` : '自动'
+  if (l.host === '[::]') return (version === 'dual' ? '所有 IPv4/IPv6' : '所有 IPv6') + port
+  return value
 }
 
 export function externalHTTPS(value?: string): URL | null {
@@ -207,6 +220,7 @@ export interface Draft {
   enabled: boolean
   target: string
   listen: string // 端口转发:完整监听地址
+  ip_version: IPVersion
   listenIP: string // STUN:可选 IP
   listenPort: string // STUN:可选端口
   interface: string
@@ -262,14 +276,16 @@ export function webhookDraft(w: Partial<WebhookFields> | undefined, verifyURL?: 
   }
 }
 
-export function draftFrom(rule: Rule | null, mode: RuleMode): Draft {
+export function draftFrom(rule: Rule | null): Draft {
   const l = endpoint(rule?.listen ?? '')
   return {
     name: rule?.name ?? '',
     protocol: rule?.protocol ?? 'tcp',
     enabled: rule?.enabled ?? true,
     target: rule?.target ?? '',
-    listen: rule?.listen ?? (mode === 'forward' ? '' : ''),
+    // 双栈只填端口;IPv6 监听所有地址时也只显示端口
+    listen: l && l.host === '[::]' ? String(l.port || '') : (rule?.listen ?? ''),
+    ip_version: rule?.ip_version ?? '',
     listenIP: l && l.host !== '0.0.0.0' ? l.host : '',
     listenPort: l && l.port !== 0 ? String(l.port) : '',
     interface: rule?.interface ?? '',
@@ -291,6 +307,14 @@ export function draftFrom(rule: Rule | null, mode: RuleMode): Draft {
     ...webhookDraft(rule ?? undefined, rule?.verify_url),
     script: rule?.script ?? '',
   }
+}
+
+/** 切换 IP 版本:监听地址与新版本不匹配时只保留端口,双栈规则不能指定网卡。 */
+export function switchIPVersion(d: Draft, version: IPVersion): Draft {
+  const l = endpoint(d.listen.trim())
+  let listen = d.listen
+  if (l && (version === 'dual' || (version === '' ? !ipv4(l.host) : !bracketIPv6(l.host)))) listen = l.port ? String(l.port) : ''
+  return { ...d, ip_version: version, listen, interface: version === 'dual' ? '' : d.interface }
 }
 
 /** 规则已用到高级选项时直接打开高级模式,避免这些设置被隐藏。 */
@@ -428,6 +452,9 @@ export function ruleFromDraft(d: Draft, mode: RuleMode, simple: boolean, hasGlob
   const v = visibility(d, mode, simple)
   const stun = v.stun
   let listen = d.listen.trim()
+  const version: IPVersion = stun ? '' : d.ip_version
+  // 只填端口:IPv4 自动选择出口网卡,IPv6/双栈监听本机所有地址
+  if (!stun && /^\d{1,5}$/.test(listen)) listen = `${version ? '[::]' : '0.0.0.0'}:${listen}`
   if (stun) {
     const host = d.listenIP.trim()
     const port = d.listenPort.trim()
@@ -440,6 +467,7 @@ export function ruleFromDraft(d: Draft, mode: RuleMode, simple: boolean, hasGlob
     mode,
     protocol: d.protocol,
     listen,
+    ip_version: version,
     interface: d.interface.trim(),
     target: v.target ? d.target.trim() : '',
     keepalive_url: v.keepalive ? d.keepalive_url.trim() : '',
@@ -453,7 +481,7 @@ export function ruleFromDraft(d: Draft, mode: RuleMode, simple: boolean, hasGlob
     script: stun ? d.script.trim() : '',
     enabled: d.enabled,
     bind_only: v.bindOnly,
-    firewall_auto: d.firewall_auto,
+    firewall_auto: !version && d.firewall_auto,
     upnp: stun && d.upnp,
     verify_disabled: stun && d.verify_disabled,
     interval_seconds: Number(d.interval_seconds),
@@ -473,7 +501,11 @@ export function ruleFromDraft(d: Draft, mode: RuleMode, simple: boolean, hasGlob
 
   const l = endpoint(listen)
   if (!rule.name) throw new DraftError('请输入规则名称。', 'basic')
-  if (!l || !ipv4(l.host)) throw new DraftError('监听地址须为 IPv4:端口,0.0.0.0 表示自动选择。', stun ? 'network' : 'basic')
+  if (version === 'ipv6' && (!l || !bracketIPv6(l.host))) throw new DraftError('监听地址须为 [IPv6]:端口,也可以只填端口(监听本机所有 IPv6 地址)。', 'basic')
+  if (version === 'dual' && (!l || l.host !== '[::]')) throw new DraftError('双栈监听本机所有地址,只需填写端口。', 'basic')
+  if (version === 'dual' && rule.interface) throw new DraftError('双栈监听本机所有地址,不能指定网卡。', 'network')
+  if (!version && (!l || !ipv4(l.host))) throw new DraftError('监听地址须为 IPv4:端口,0.0.0.0 表示自动选择。', stun ? 'network' : 'basic')
+  if (!l) throw new DraftError('请填写有效的本地监听地址。', 'basic')
   if (l.port === 0 && rule.bind_only) throw new DraftError('仅建立映射需要在高级选项里填写固定的本地端口。', 'network')
   if ((!rule.bind_only || rule.upnp) && !endpoint(rule.target as string)?.port) throw new DraftError('请输入有效的转发目标 host:port。', 'basic')
   if (rule.bind_only && rule.upnp && !ipv4(endpoint(rule.target as string)!.host)) throw new DraftError('配合 UPnP 时转发目标须为局域网 IPv4:端口。', 'basic')

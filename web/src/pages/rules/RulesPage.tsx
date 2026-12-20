@@ -11,6 +11,7 @@ import { formatClock } from '../../lib/format'
 import {
   LOG_KINDS,
   externalHTTPS,
+  IP_VERSIONS,
   listenLabel,
   phaseLabel,
   phaseOf,
@@ -313,6 +314,7 @@ function RuleRow({
           <span className={cn('rounded px-1 font-mono', rule.protocol === 'udp' ? 'bg-accent-soft text-accent' : 'bg-surface-2')}>
             {rule.protocol.toUpperCase()}
           </span>
+          {rule.ip_version && <span className="rounded bg-success-soft px-1 font-mono text-success">{rule.ip_version === 'dual' ? 'v4+v6' : 'IPv6'}</span>}
           {rule.mode === 'forward' ? '端口转发' : 'STUN 穿透'}
         </div>
       </div>
@@ -321,7 +323,7 @@ function RuleRow({
         <StatusBadge label={label} tone={tone} />
       </div>
       <div className="col-span-2 min-w-0 text-sm md:col-span-1">
-        <div className="truncate font-mono text-[13px]">{status?.local || listenLabel(rule.listen)}</div>
+        <div className="truncate font-mono text-[13px]">{listenLabel(status?.local || rule.listen, rule.ip_version)}</div>
         <div className="truncate font-mono text-xs text-muted">→ {targetText(rule)}</div>
         {traffic && <div className="truncate text-xs text-muted">{traffic}</div>}
       </div>
@@ -377,7 +379,7 @@ function RuleDetails({
   if (!shown) return null
   const { rule, status } = shown
   const [label, tone] = phaseLabel(shown)
-  const local = status?.local || listenLabel(rule.listen)
+  const local = listenLabel(status?.local || rule.listen, rule.ip_version)
   const https = externalHTTPS(status?.https_url)
   const webhookTrigger = rule.webhook_global ? globalWebhook.webhook_trigger : rule.webhook_trigger
   const webhookWaiting = (rule.webhook_url || rule.webhook_global) && (webhookTrigger === 'mapped' ? '等待 STUN 公网映射' : '等待公网验证')
@@ -392,7 +394,7 @@ function RuleDetails({
         }
       }}
       title={rule.name}
-      description={`${rule.mode === 'forward' ? '端口转发' : 'STUN 穿透'} · IPv4 ${rule.protocol.toUpperCase()}`}
+      description={`${rule.mode === 'forward' ? '端口转发' : 'STUN 穿透'} · ${IP_VERSIONS[rule.ip_version ?? '']} ${rule.protocol.toUpperCase()}`}
       className="max-w-2xl"
       footer={
         <>

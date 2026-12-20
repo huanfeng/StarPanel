@@ -8,14 +8,17 @@ import { Tabs } from '../../components/Tabs'
 import { api } from '../../lib/api'
 import {
   DraftError,
+  IP_VERSIONS,
   draftFrom,
   endpoint,
+  switchIPVersion,
   readWebhook,
   ruleFromDraft,
   usesAdvanced,
   visibility,
   webhookDraft,
   type Draft,
+  type IPVersion,
   type NetInterface,
   type Pane,
   type RuleEntry,
@@ -26,6 +29,20 @@ import {
 
 const MODE_KEY = 'starpanel.editor-mode'
 const METHODS = ['POST', 'GET', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+// IPv4 在规则里存为空字符串,Select 用占位值表示
+const IPV4_OPTION = 'ipv4'
+const IP_VERSION_HINTS: Record<IPVersion, string> = {
+  '': '只接收 IPv4 连接。',
+  ipv6: '只接收 IPv6 连接;转发目标可以是 IPv4,适合给只有 IPv4 的内网服务开放 IPv6 访问。',
+  dual: '同一端口同时接收 IPv4 和 IPv6 连接,监听本机所有地址。',
+}
+const LISTEN_HINTS: Record<IPVersion, string> = {
+  '': '输入本机 IPv4 和端口;只填端口或 IP 填 0.0.0.0 表示自动使用默认出口网卡的地址。',
+  ipv6: '输入 [本机 IPv6]:端口;只填端口表示监听本机所有 IPv6 地址。',
+  dual: '只需填写端口,同时监听所有 IPv4 和 IPv6 地址。',
+}
+const LISTEN_PLACEHOLDERS: Record<IPVersion, string> = { '': '192.168.1.10:18080', ipv6: '[2001:db8::10]:18080 或 18080', dual: '18080' }
+
 // Radix Select 不允许空字符串作为选项值,默认事件 JSON 用这个占位
 const LEGACY = '__legacy__'
 
@@ -57,7 +74,7 @@ export function RuleEditor({
 }) {
   const rule = entry?.rule ?? null
   const noun = mode === 'forward' ? '转发规则' : '穿透规则'
-  const [initial] = useState(() => draftFrom(rule, mode))
+  const [initial] = useState(() => draftFrom(rule))
   const [d, setD] = useState<Draft>(initial)
   const [simple, setSimple] = useState(() => mode === 'stun' && !usesAdvanced(rule) && localStorage.getItem(MODE_KEY) !== 'advanced')
   const [pane, setPane] = useState<Pane>('basic')
@@ -245,19 +262,28 @@ export function RuleEditor({
                   value={d.protocol}
                   onValueChange={(p) => set('protocol', p as Draft['protocol'])}
                   options={[
-                    { value: 'tcp', label: 'IPv4 TCP' },
-                    { value: 'udp', label: 'IPv4 UDP' },
+                    { value: 'tcp', label: mode === 'stun' ? 'IPv4 TCP' : 'TCP' },
+                    { value: 'udp', label: mode === 'stun' ? 'IPv4 UDP' : 'UDP' },
                   ]}
                 />
               </Field>
+              {mode === 'forward' && (
+                <Field label="IP 版本" hint={IP_VERSION_HINTS[d.ip_version]}>
+                  <Select
+                    value={d.ip_version || IPV4_OPTION}
+                    onValueChange={(x) => setD((p) => switchIPVersion(p, (x === IPV4_OPTION ? '' : x) as IPVersion))}
+                    options={(Object.keys(IP_VERSIONS) as IPVersion[]).map((k) => ({ value: k || IPV4_OPTION, label: IP_VERSIONS[k] }))}
+                  />
+                </Field>
+              )}
               <Check checked={d.enabled} onChange={(x) => set('enabled', x)}>
                 启用规则
               </Check>
             </Section>
             <Section title={mode === 'stun' ? '转发' : '监听与转发'}>
               {mode === 'forward' && (
-                <Field label="本地监听地址" required hint="输入本机 IPv4 和端口。IP 填 0.0.0.0 表示自动使用默认出口网卡的地址。">
-                  <Input {...text('listen')} inputMode="url" placeholder="192.168.1.10:18080" spellCheck={false} />
+                <Field label={d.ip_version === 'dual' ? '本地监听端口' : '本地监听地址'} required hint={LISTEN_HINTS[d.ip_version]}>
+                  <Input {...text('listen')} inputMode="url" placeholder={LISTEN_PLACEHOLDERS[d.ip_version]} spellCheck={false} />
                 </Field>
               )}
               {v.target && (
@@ -295,7 +321,12 @@ export function RuleEditor({
                 </Row>
               )}
               <Field label="网卡" hint={mode === 'stun' ? '一般不用填写:自动使用默认出口网卡的地址和随机端口。勾选「仅建立映射」时需要固定端口。' : undefined}>
-                <Input {...text('interface')} list="interface-names" placeholder={mode === 'stun' ? '留空自动' : '留空使用监听地址'} />
+                <Input
+                  {...text('interface')}
+                  list="interface-names"
+                  disabled={d.ip_version === 'dual'}
+                  placeholder={mode === 'stun' ? '留空自动' : d.ip_version === 'dual' ? '双栈监听所有网卡' : '留空使用监听地址'}
+                />
               </Field>
               <datalist id="interface-names">
                 {interfaces.map((i) => (
@@ -316,9 +347,13 @@ export function RuleEditor({
                   </Field>
                 </>
               )}
-              <Check checked={d.firewall_auto} onChange={(x) => set('firewall_auto', x)}>
-                Linux 自动放行入站端口
-              </Check>
+              {d.ip_version && mode === 'forward' ? (
+                <p className="text-xs leading-relaxed text-muted">自动放行入站端口目前只支持 IPv4 规则;IPv6 端口请在防火墙(ip6tables)中手动放行。</p>
+              ) : (
+                <Check checked={d.firewall_auto} onChange={(x) => set('firewall_auto', x)}>
+                  Linux 自动放行入站端口
+                </Check>
+              )}
             </Section>
             <Section title={mode === 'stun' ? '检测与保活' : '检测间隔'}>
               {mode === 'stun' && (

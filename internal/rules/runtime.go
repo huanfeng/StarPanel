@@ -146,7 +146,19 @@ func (m *Manager) listenEndpoint(rule Rule) (netip.AddrPort, string, error) {
 	if rule.Interface == "" && requested.Addr().IsLoopback() {
 		return requested, "本机回环", nil
 	}
+	familyName := "IPv4"
+	usable := func(ip netip.Addr) bool { return ip.Is4() }
+	if rule.IPVersion != "" {
+		familyName = "IPv6"
+		usable = func(ip netip.Addr) bool { return ip.Is6() && !ip.Is4In6() && ip.IsGlobalUnicast() }
+	}
 	if rule.Interface == "" && requested.Addr().IsUnspecified() {
+		switch rule.IPVersion {
+		case IPv6:
+			return requested, "所有 IPv6 地址", nil
+		case DualStack:
+			return requested, "所有 IPv4 和 IPv6 地址", nil
+		}
 		// 自动：使用默认路由出口那块网卡的地址，网络切换后下一轮会跟着变化。
 		addr, err := m.defaultAddr()
 		if err != nil {
@@ -171,17 +183,25 @@ func (m *Manager) listenEndpoint(rule Rule) (netip.AddrPort, string, error) {
 			}
 		}
 		if rule.Interface != "" {
+			var fallback netip.Addr
 			for _, address := range iface.Addresses {
-				ip := netip.MustParseAddr(address)
+				ip, err := netip.ParseAddr(address)
+				if err != nil || !usable(ip) {
+					continue
+				}
 				if !ip.IsLinkLocalUnicast() {
 					return netip.AddrPortFrom(ip, requested.Port()), iface.Name + " / " + address, nil
 				}
+				if !fallback.IsValid() {
+					fallback = ip
+				}
 			}
-			address := iface.Addresses[0]
-			return netip.AddrPortFrom(netip.MustParseAddr(address), requested.Port()), iface.Name + " / " + address, nil
+			if fallback.IsValid() {
+				return netip.AddrPortFrom(fallback, requested.Port()), iface.Name + " / " + fallback.String(), nil
+			}
 		}
 	}
-	return netip.AddrPort{}, rule.Interface, errors.New("本地监听地址或网卡暂时没有可用的 IPv4")
+	return netip.AddrPort{}, rule.Interface, fmt.Errorf("本地监听地址或网卡暂时没有可用的 %s", familyName)
 }
 
 func (m *Manager) claim(protocol string, endpoint netip.AddrPort) (func(), error) {
@@ -366,10 +386,25 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 			m.verify(job.ctx, e, job, r.jobs.Go)
 		})
 	}
+	// 每个新连接都会报告一次；全局日志对同类消息本就一分钟只记一次，
+	// 这里先在规则内节流，免得高频短连接为此争抢所有规则共用的日志锁。
+	var activityMu sync.Mutex
+	lastActivity := map[string]time.Time{}
 	activity := func(message string) {
 		if strings.HasPrefix(message, "UDP session from ") {
 			message = "UDP 转发会话已建立"
 		}
+		now := time.Now()
+		activityMu.Lock()
+		if last, ok := lastActivity[message]; ok && now.Sub(last) < time.Minute {
+			activityMu.Unlock()
+			return
+		}
+		if len(lastActivity) > 64 {
+			clear(lastActivity)
+		}
+		lastActivity[message] = now
+		activityMu.Unlock()
 		level := "info"
 		if strings.Contains(message, "失败") || strings.HasPrefix(message, "UDP target ") {
 			level = "error"
@@ -406,7 +441,7 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 		}
 		r.mapper, err = tcpmap.Start(ctx, tcpmap.Config{Listen: endpoint.String(), Target: target, Servers: servers,
 			Keepalive: keeper, Interval: interval, CertFile: rule.TLSCert, KeyFile: rule.TLSKey,
-			BindOnly: rule.BindOnly, ForwardOnly: rule.Mode == "forward", Activity: activity,
+			BindOnly: rule.BindOnly, ForwardOnly: rule.Mode == "forward", DualStack: rule.IPVersion == DualStack, Activity: activity,
 			ProbeStarted: probeStarted, ProbeAttempt: probeAttempt, Traffic: e.traffic,
 			MaxConns: rule.maxConnections()},
 			func(ctx context.Context, s tcpmap.Report) {
@@ -425,7 +460,8 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 			verifyKey = m.opts.VerifyKey
 		}
 		r.mapper, err = udpmap.Start(ctx, udpmap.Config{Listen: endpoint.String(), Target: target, Servers: servers,
-			Interval: interval, VerifyKey: verifyKey, ForwardOnly: rule.Mode == "forward", BindOnly: rule.BindOnly, Activity: activity,
+			Interval: interval, VerifyKey: verifyKey, ForwardOnly: rule.Mode == "forward", DualStack: rule.IPVersion == DualStack,
+			BindOnly: rule.BindOnly, Activity: activity,
 			ProbeStarted: probeStarted, ProbeAttempt: probeAttempt, Traffic: e.traffic,
 			MaxPeers: rule.maxConnections()},
 			func(ctx context.Context, s udpmap.Report) {

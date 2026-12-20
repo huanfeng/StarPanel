@@ -2,6 +2,7 @@ package udpmap
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -25,13 +26,15 @@ const (
 )
 
 type Config struct {
-	Listen       string
-	Target       string
-	Servers      []string
-	Interval     time.Duration
-	VerifyKey    string
-	BindOnly     bool
-	ForwardOnly  bool
+	Listen      string
+	Target      string
+	Servers     []string
+	Interval    time.Duration
+	VerifyKey   string
+	BindOnly    bool
+	ForwardOnly bool
+	// DualStack 让转发监听 [::] 时同时接收 IPv4（仅 ForwardOnly）。
+	DualStack    bool
 	Activity     func(string)
 	ProbeStarted func(reason string)
 	ProbeAttempt func(server string, attempt int, err error)
@@ -60,7 +63,16 @@ type peer struct {
 	upstream *net.UDPConn
 	lastSeen time.Time
 	closed   func()
+	// deadline 是上次设置的写超时，只由接收协程读写；每个包都设置会给运行时定时器带来不必要的开销。
+	deadline time.Time
 }
+
+const (
+	// 转发套接字缓冲区：系统默认值（Linux 约 200 KB）在突发流量下容易丢包。内核会按上限截断。
+	listenBuffer   = 4 << 20
+	upstreamBuffer = 1 << 20
+	stunCookie     = 0x2112a442
+)
 
 type Mapper struct {
 	conn    *net.UDPConn
@@ -81,7 +93,8 @@ type Mapper struct {
 
 func Start(parent context.Context, cfg Config, report func(context.Context, Report)) (*Mapper, error) {
 	addr, err := netip.ParseAddrPort(cfg.Listen)
-	if err != nil || !addr.Addr().Is4() || addr.Addr().IsUnspecified() {
+	// STUN 映射需要具体的本机 IPv4；纯转发还可以监听 IPv6 或所有地址。
+	if err != nil || (!cfg.ForwardOnly && (!addr.Addr().Is4() || addr.Addr().IsUnspecified())) {
 		return nil, errors.New("UDP mapping listener requires a specific local IPv4 address and port")
 	}
 	if cfg.Interval <= 0 {
@@ -107,10 +120,12 @@ func Start(parent context.Context, cfg Config, report func(context.Context, Repo
 			return nil, errors.New("UDP target must be a concrete host and nonzero port")
 		}
 	}
-	conn, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(addr))
+	conn, err := net.ListenUDP(tcpmap.ListenNetwork("udp", cfg.Listen, cfg.DualStack && cfg.ForwardOnly), net.UDPAddrFromAddrPort(addr))
 	if err != nil {
 		return nil, fmt.Errorf("UDP mapping listener: %w", err)
 	}
+	_ = conn.SetReadBuffer(listenBuffer)
+	_ = conn.SetWriteBuffer(listenBuffer)
 	local := conn.LocalAddr().(*net.UDPAddr)
 	if target != nil && target.Port == local.Port && target.IP.Equal(local.IP) {
 		_ = conn.Close()
@@ -192,7 +207,8 @@ func (m *Mapper) receive(ctx context.Context, cfg Config) {
 }
 
 func (m *Mapper) receiveBinding(from netip.AddrPort, packet []byte) bool {
-	if len(packet) < 20 {
+	// 先看 STUN 魔数，普通转发数据不必为此加锁。
+	if len(packet) < 20 || packet[0]&0xc0 != 0 || binary.BigEndian.Uint32(packet[4:8]) != stunCookie {
 		return false
 	}
 	transaction := [12]byte(packet[8:20])
@@ -383,16 +399,23 @@ func (m *Mapper) forwardPacket(ctx context.Context, from netip.AddrPort, packet 
 			}
 			return
 		}
+		_ = upstream.SetReadBuffer(upstreamBuffer)
+		_ = upstream.SetWriteBuffer(upstreamBuffer)
 		session = &peer{upstream: upstream, closed: m.traffic.Open()}
 		m.peers[from] = session
 		m.workers.Go(func() { m.relayBack(from, session) })
 	}
-	session.lastSeen = time.Now()
+	now := time.Now()
+	session.lastSeen = now
 	m.mu.Unlock()
 	if newSession && activity != nil {
 		activity("UDP session from " + from.String())
 	}
-	_ = session.upstream.SetWriteDeadline(time.Now().Add(time.Second))
+	// 写超时防止目标异常时阻塞整个接收循环；每 250 毫秒最多续一次，保证剩余时间不少于 750 毫秒。
+	if now.Add(750 * time.Millisecond).After(session.deadline) {
+		session.deadline = now.Add(time.Second)
+		_ = session.upstream.SetWriteDeadline(session.deadline)
+	}
 	if n, err := session.upstream.Write(packet); err == nil {
 		m.traffic.AddIn(n)
 	} else {

@@ -29,12 +29,15 @@ const (
 )
 
 type Rule struct {
-	ID                     string             `json:"id"`
-	Name                   string             `json:"name"`
-	Enabled                bool               `json:"enabled"`
-	Mode                   string             `json:"mode"`
-	Protocol               string             `json:"protocol"`
-	Listen                 string             `json:"listen"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Enabled  bool   `json:"enabled"`
+	Mode     string `json:"mode"`
+	Protocol string `json:"protocol"`
+	Listen   string `json:"listen"`
+	// IPVersion 是转发规则监听的协议族：空（IPv4）、ipv6、dual（同一端口同时接收 IPv4 和 IPv6）。
+	// STUN 规则只支持 IPv4。转发目标不受限制，可以把 IPv6 入站转给只有 IPv4 的内网服务。
+	IPVersion              string             `json:"ip_version,omitempty"`
 	Interface              string             `json:"interface"`
 	Target                 string             `json:"target"`
 	BindOnly               bool               `json:"bind_only"`
@@ -74,9 +77,16 @@ type Rule struct {
 func (r *Rule) normalize() error {
 	r.Name = strings.TrimSpace(r.Name)
 	r.Listen = strings.TrimSpace(r.Listen)
+	r.IPVersion = strings.ToLower(strings.TrimSpace(r.IPVersion))
+	if r.IPVersion == IPv4 {
+		r.IPVersion = ""
+	}
 	if r.Listen == "" {
-		// 留空表示自动：默认出口网卡的 IPv4 加随机端口。
+		// 留空表示自动：IPv4 用默认出口网卡的地址；IPv6 和双栈监听本机所有地址。端口随机。
 		r.Listen = "0.0.0.0:0"
+		if r.IPVersion != "" {
+			r.Listen = "[::]:0"
+		}
 	}
 	r.Interface = strings.TrimSpace(r.Interface)
 	r.Target = strings.TrimSpace(r.Target)
@@ -101,8 +111,31 @@ func (r *Rule) normalize() error {
 		return errors.New("规则类型必须为 STUN 或端口转发")
 	}
 	listen, err := netip.ParseAddrPort(r.Listen)
-	if err != nil || !listen.Addr().Is4() {
-		return errors.New("监听地址必须是 IPv4:端口，留空表示自动")
+	switch r.IPVersion {
+	case "":
+		if err != nil || !listen.Addr().Is4() {
+			return errors.New("监听地址必须是 IPv4:端口，留空表示自动")
+		}
+	case IPv6:
+		if err != nil || !listen.Addr().Is6() || listen.Addr().Is4In6() || listen.Addr().Zone() != "" {
+			return errors.New("监听地址必须是 [IPv6]:端口，留空表示本机所有 IPv6 地址")
+		}
+	case DualStack:
+		if err != nil || listen.Addr() != netip.IPv6Unspecified() || r.Interface != "" {
+			return errors.New("IPv4 + IPv6 双栈监听本机所有地址，只能填写端口（[::]:端口），不能指定网卡")
+		}
+	default:
+		return errors.New("IP 版本必须为 IPv4、IPv6 或双栈")
+	}
+	if r.IPVersion != "" {
+		switch {
+		case r.Mode != "forward":
+			return errors.New("STUN 穿透只支持 IPv4；IPv6 请使用端口转发")
+		case r.FirewallAuto:
+			return errors.New("自动配置防火墙目前只支持 IPv4 规则")
+		case r.NATPMPGateway != "":
+			return errors.New("NAT-PMP 只支持 IPv4 规则")
+		}
 	}
 	if target, err := netip.ParseAddrPort(r.Target); err == nil && !r.BindOnly &&
 		listen.Port() != 0 && !listen.Addr().IsUnspecified() && target == listen {
@@ -297,6 +330,13 @@ func (r *Rule) preserveWebhookSecrets(old Rule) {
 		r.WebhookHeaders = old.WebhookHeaders
 	}
 }
+
+// 规则的 IP 版本（ip_version）。
+const (
+	IPv4      = "ipv4"
+	IPv6      = "ipv6"
+	DualStack = "dual"
+)
 
 func validHostPort(address string) bool {
 	host, port, err := net.SplitHostPort(address)
