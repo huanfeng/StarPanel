@@ -130,6 +130,10 @@ func clearRuntime(s *Status, network string) {
 	s.Gateway, s.UPnP, s.Verification, s.HTTPSURL, s.Webhook, s.Error = "", "", "", "", "", ""
 	s.Network = network
 	s.CheckedAt = time.Time{}
+	if s.WebhookState == "sending" {
+		// 监听重建会取消进行中的投递，不能停在「发送中」
+		s.WebhookState = ""
+	}
 }
 
 func (m *Manager) runtimeError(ctx context.Context, e *entry, network string, err error) {
@@ -691,7 +695,7 @@ func (m *Manager) deliverWebhook(ctx context.Context, e *entry, update publish.U
 	}
 	rule := m.resolved(e.rule)
 	update.RuleID, update.RuleName = rule.ID, rule.Name
-	m.update(ctx, e, func(s *Status) { s.Webhook = "正在发送 Webhook" })
+	m.update(ctx, e, func(s *Status) { s.Webhook, s.WebhookState = "正在发送 Webhook", "sending" })
 	var err error
 	observe := func(attempt publish.WebhookAttempt) {
 		level, message := describeWebhookAttempt(attempt)
@@ -719,8 +723,14 @@ func (m *Manager) deliverWebhook(ctx context.Context, e *entry, update publish.U
 	} else if delivered != nil {
 		*delivered = update
 	}
+	now := time.Now().UTC()
 	m.update(ctx, e, func(s *Status) {
 		s.Webhook = message
+		if err != nil {
+			s.WebhookState, s.WebhookError, s.WebhookErrorAt = "failed", err.Error(), now
+		} else {
+			s.WebhookState, s.WebhookSent, s.WebhookSentAt = "ok", net.JoinHostPort(update.Address, strconv.Itoa(int(update.Port))), now
+		}
 	})
 	m.record(ctx, e, level, "webhook", message)
 	if err != nil && rule.WebhookMethod == "" {

@@ -20,7 +20,10 @@ import (
 )
 
 const (
-	DefaultServers = "stun.relay.metered.ca:80,turn.cloud-rtc.com:80,turn.cloudflare.com:80"
+	// DefaultServers 是默认的 TCP STUN 列表，按顺序逐个尝试（每个 3 秒超时），所以国内节点放最前。
+	// 支持 TCP 的 STUN 节点很少：国内实测只有 turn.cloud-rtc.com 可用（约 20ms），其余为境外稳定节点；
+	// stun.relay.metered.ca 实测时好时坏，已移出默认。
+	DefaultServers = "turn.cloud-rtc.com:80,turn.cloudflare.com:80,stun.nextcloud.com:443,global.turn.twilio.com:3478,stun.freeswitch.org:3478"
 	// DefaultKeepalive 需支持 HTTP 持久连接且从国内访问稳定；实测 baidu 首包约 50ms，example.com 约 1.3s。
 	DefaultKeepalive = "https://www.baidu.com/"
 )

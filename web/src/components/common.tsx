@@ -55,16 +55,55 @@ export function Copyable({ label, value }: { label: string; value?: string }) {
         className="size-7 shrink-0"
         aria-label={`复制${label}`}
         tooltip={`复制${label}`}
-        onClick={() =>
-          copyText(value).then(
-            () => toast.success(`已复制${label}`),
-            () => toast.error('无法写入剪贴板,可选中后手动复制'),
-          )
-        }
+        onClick={async () => {
+          if (await copyText(value)) toast.success(`已复制${label}`)
+          else toast.error('无法写入剪贴板,可选中后手动复制')
+        }}
       >
         <Copy className="size-3.5" />
       </Button>
     </span>
+  )
+}
+
+/** 列表行里的小号复制按钮(只有图标),放在地址等值后面。 */
+export function CopyIcon({ label, value, className }: { label: string; value?: string; className?: string }) {
+  if (!value) return null
+  return (
+    <Button
+      size="icon"
+      variant="ghost"
+      className={cn('size-6 shrink-0 text-muted hover:text-text', className)}
+      aria-label={`复制${label}`}
+      tooltip={`复制${label}:${value}`}
+      onClick={async (e) => {
+        e.stopPropagation()
+        if (await copyText(value)) toast.success(`已复制${label}:${value}`)
+        else toast.error('无法写入剪贴板,可选中后手动复制')
+      }}
+    >
+      <Copy className="size-3" />
+    </Button>
+  )
+}
+
+/** 悬停提示里的键值行(提示框是深色背景,键用半透明)。 */
+export function HintLines({ title, lines = [], children }: { title?: ReactNode; lines?: [string, ReactNode][]; children?: ReactNode }) {
+  return (
+    <div className="grid gap-1">
+      {title && <div className="font-medium">{title}</div>}
+      {lines.length > 0 && (
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5">
+          {lines.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="opacity-60">{k}</dt>
+              <dd className="min-w-0 break-all">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {children}
+    </div>
   )
 }
 

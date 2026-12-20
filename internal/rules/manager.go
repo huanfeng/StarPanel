@@ -40,20 +40,29 @@ type PublicRule struct {
 }
 
 type Status struct {
-	Phase        string    `json:"phase"`
-	Local        string    `json:"local,omitempty"`
-	Mapped       string    `json:"mapped,omitempty"`
-	Network      string    `json:"network,omitempty"`
-	Keepalive    string    `json:"keepalive,omitempty"`
-	Observer     string    `json:"observer,omitempty"`
-	Gateway      string    `json:"gateway,omitempty"`
-	UPnP         string    `json:"upnp,omitempty"`
-	Verification string    `json:"verification,omitempty"`
-	HTTPSURL     string    `json:"https_url,omitempty"`
-	Webhook      string    `json:"webhook,omitempty"`
-	Error        string    `json:"error,omitempty"`
-	CheckedAt    time.Time `json:"checked_at,omitzero"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	Phase        string `json:"phase"`
+	Local        string `json:"local,omitempty"`
+	Mapped       string `json:"mapped,omitempty"`
+	Network      string `json:"network,omitempty"`
+	Keepalive    string `json:"keepalive,omitempty"`
+	Observer     string `json:"observer,omitempty"`
+	Gateway      string `json:"gateway,omitempty"`
+	UPnP         string `json:"upnp,omitempty"`
+	Verification string `json:"verification,omitempty"`
+	HTTPSURL     string `json:"https_url,omitempty"`
+	Webhook      string `json:"webhook,omitempty"`
+	// 以下是 Webhook 投递的结构化状态，映射变化时**不清空**：界面据此判断外部是否已拿到当前地址。
+	// WebhookState：sending（发送或重试中）、ok（最近一次成功）、failed（最近一次失败）。
+	WebhookState string `json:"webhook_state,omitempty"`
+	// WebhookSent 是最近一次成功送达的地址（host:port）及时间。
+	WebhookSent   string    `json:"webhook_sent,omitempty"`
+	WebhookSentAt time.Time `json:"webhook_sent_at,omitzero"`
+	// WebhookError 是最近一次失败的原因及时间；之后成功也保留，便于排查偶发失败。
+	WebhookError   string    `json:"webhook_error,omitempty"`
+	WebhookErrorAt time.Time `json:"webhook_error_at,omitzero"`
+	Error          string    `json:"error,omitempty"`
+	CheckedAt      time.Time `json:"checked_at,omitzero"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type entry struct {

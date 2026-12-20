@@ -24,7 +24,10 @@ const (
 	fingerprintXOR = 0x5354554e
 )
 
-const DefaultServers = "stun.chat.bilibili.com:3478,stun.cloudflare.com:3478,global.stun.twilio.com:3478,stun.relay.metered.ca:80,stun.l.google.com:19302"
+// DefaultServers 是默认的 UDP STUN 列表（2026-12 在国内宽带实测，每台 3/3 成功）：
+// 国内低延迟节点在前（规则按列表顺序采用结果），其后是境外稳定节点作备份。
+// 网上流传的 miwifi、qq、hitv、cdnbye、douyu 等国内节点实测已不可用；Google 在国内多数网络不可达，不放入默认。
+const DefaultServers = "turn.cloud-rtc.com:3478,stun.chat.bilibili.com:3478,stun.cloudflare.com:3478,global.stun.twilio.com:3478,stun.nextcloud.com:443,stun.freeswitch.org:3478"
 
 type Sample struct {
 	Server         string `json:"server"`

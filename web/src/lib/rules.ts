@@ -1,5 +1,7 @@
 // STUN 穿透 / 端口转发规则:接口类型、表单草稿与校验(规则与旧版 rules.js 一致)。
 
+import { formatClock } from './format'
+
 export type RuleMode = 'stun' | 'forward'
 export type Protocol = 'tcp' | 'udp'
 
@@ -59,6 +61,13 @@ export interface RuleStatus {
   verification?: string
   https_url?: string
   webhook?: string
+  /** sending / ok / failed:最近一次投递的结果 */
+  webhook_state?: string
+  /** 最近一次成功送达的地址(host:port)与时间;映射变化时不清空 */
+  webhook_sent?: string
+  webhook_sent_at?: string
+  webhook_error?: string
+  webhook_error_at?: string
   error?: string
   checked_at?: string
   updated_at?: string
@@ -204,6 +213,56 @@ export function trafficText({ rule, traffic: t }: RuleEntry): string {
   if (!t || (!t.total && !t.bytes_in && !t.bytes_out)) return rule.bind_only ? '' : '暂无转发流量'
   const unit = rule.protocol === 'udp' ? '会话' : '连接'
   return `收 ${formatBytes(t.bytes_in)} · 发 ${formatBytes(t.bytes_out)} · ${unit} ${t.active ?? 0}(累计 ${t.total ?? 0})`
+}
+
+export interface WebhookView {
+  label: string
+  tone: Tone
+  /** 一句话说明外部是否拿到了当前地址 */
+  summary: string
+  lines: [string, string][]
+}
+
+/**
+ * STUN 规则的 Webhook 状态。STUN 地址随时可能变化,Webhook 一旦失败外部就不知道新地址,
+ * 所以这里比较「最近送达的地址」和「当前映射」,而不只看最后一次请求是否成功。
+ */
+export function webhookView({ rule, status: s }: RuleEntry, global: WebhookFields): WebhookView | null {
+  if (rule.mode !== 'stun') return null
+  if (!rule.webhook_global && !rule.webhook_url)
+    return { label: '未配置', tone: 'neutral', summary: '未配置 Webhook:映射地址变化时外部不会收到通知。', lines: [] }
+  if (!rule.enabled) return { label: '已停用', tone: 'neutral', summary: '规则已停用,不会发送 Webhook。', lines: [] }
+  const trigger = rule.webhook_global ? global.webhook_trigger : rule.webhook_trigger
+  const waitFor = trigger === 'mapped' ? '获得映射后发送' : '公网验证通过后发送'
+  const mapped = s?.mapped
+  const sent = s?.webhook_sent
+  let view: Omit<WebhookView, 'lines'>
+  if (s?.webhook_state === 'sending') view = { label: '发送中', tone: 'accent', summary: s.webhook || '正在发送 Webhook' }
+  else if (s?.webhook_state === 'failed')
+    view = { label: '发送失败', tone: 'danger', summary: sent ? `外部仍是旧地址 ${sent},当前映射未送达。` : '外部还没有收到任何地址。' }
+  else if (mapped && sent === mapped) view = { label: '已同步', tone: 'success', summary: '外部已收到当前映射地址。' }
+  else if (mapped) view = { label: '未同步', tone: 'warning', summary: `${sent ? `外部仍是旧地址 ${sent}` : '外部尚未收到地址'},${waitFor}。` }
+  else view = { label: '等待映射', tone: 'neutral', summary: '尚未取得 STUN 映射,取得后发送。' }
+  const lines: [string, string][] = [
+    ['当前映射', mapped || '—'],
+    ['外部已知', sent ? `${sent}(${formatClock(s?.webhook_sent_at)})` : '—'],
+  ]
+  if (s?.webhook_error) lines.push(['最近失败', `${formatClock(s.webhook_error_at)} ${s.webhook_error}`])
+  lines.push(['发送时机', waitFor], ['配置', rule.webhook_global ? '使用全局 Webhook' : '本规则单独配置'])
+  return { ...view, lines }
+}
+
+/** 状态徽标悬停时显示的运行细节;空值不显示。 */
+export function statusLines({ rule, status: s }: RuleEntry): [string, string][] {
+  const lines: [string, string | undefined][] = [
+    ['错误', s?.error],
+    ['公网验证', rule.mode === 'stun' ? s?.verification : undefined],
+    ['保活', s?.keepalive],
+    ['网关', s?.gateway],
+    ['UPnP', s?.upnp],
+    ['最近检测', formatClock(s?.checked_at)],
+  ]
+  return lines.filter((l): l is [string, string] => !!l[1])
 }
 
 export function targetText(rule: Rule): string {

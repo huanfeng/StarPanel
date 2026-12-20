@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Plus } from 'lucide-react'
+import { ChevronDown, Plus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Badge, Button, Card, DISCARD_CONFIRM, Dialog, Field, Input, Select, Switch, TopBar, cn, useConfirm } from '@star/ui'
-import { EmptyState, FeatureOff, LogView, StatusBadge, type LogEvent } from '../../components/common'
+import { Badge, Button, Card, DISCARD_CONFIRM, Dialog, Field, Input, Select, Switch, Tooltip, TopBar, TruncateText, cn, useConfirm } from '@star/ui'
+import { CopyIcon, DetailList, EmptyState, FeatureOff, HintLines, LogView, StatusBadge, type LogEvent } from '../../components/common'
 import { Tabs } from '../../components/Tabs'
 import { api } from '../../lib/api'
-import { formatClock } from '../../lib/format'
-import { PHASES, PROVIDERS, RECORD_RESULTS, VERSIONS, phaseOf, sourceText, type Account, type DDNSData, type TaskView } from '../../lib/ddns'
+import { formatClock, formatDateTime } from '../../lib/format'
+import { PHASES, PROVIDERS, RECORD_RESULTS, VERSIONS, phaseOf, sourceText, type Account, type DDNSData, type TaskView, type Tone } from '../../lib/ddns'
 import { TaskEditor } from './TaskEditor'
 
 const taskPath = (id: string) => `/api/ddns/${encodeURIComponent(id)}`
@@ -48,6 +48,13 @@ function Tasks({ q }: { q: DDNSQuery }) {
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
   const [editor, setEditor] = useState<{ key: number; view: TaskView | null; open: boolean }>({ key: 0, view: null, open: false })
   const [logsFor, setLogsFor] = useState<TaskView | null>(null)
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const flip = (id: string) =>
+    setExpanded((s) => {
+      const n = new Set(s)
+      if (!n.delete(id)) n.add(id)
+      return n
+    })
   const { confirm: ask, confirmNode } = useConfirm()
   const data = q.data
   const tasks = data?.tasks ?? []
@@ -104,21 +111,25 @@ function Tasks({ q }: { q: DDNSQuery }) {
         </Button>
       </div>
       {tasks.length > 0 ? (
-        <div className="grid gap-3 lg:grid-cols-2">
-          {tasks.map((v) => (
-            <TaskCard
-              key={v.task.id}
-              view={v}
-              data={data!}
-              busy={busy.has(v.task.id)}
-              onToggle={() => action.mutate({ view: v, kind: 'toggle' })}
-              onRun={() => action.mutate({ view: v, kind: 'run' })}
-              onLogs={() => setLogsFor(v)}
-              onEdit={() => openEditor(v)}
-              onDelete={() => void remove(v)}
-            />
-          ))}
-        </div>
+        <Card className="overflow-hidden">
+          <ul className="divide-y divide-border">
+            {tasks.map((v) => (
+              <TaskRow
+                key={v.task.id}
+                view={v}
+                data={data!}
+                expanded={expanded.has(v.task.id)}
+                onExpand={() => flip(v.task.id)}
+                busy={busy.has(v.task.id)}
+                onToggle={() => action.mutate({ view: v, kind: 'toggle' })}
+                onRun={() => action.mutate({ view: v, kind: 'run' })}
+                onLogs={() => setLogsFor(v)}
+                onEdit={() => openEditor(v)}
+                onDelete={() => void remove(v)}
+              />
+            ))}
+          </ul>
+        </Card>
       ) : (
         <Card>
           {!data ? (
@@ -164,9 +175,55 @@ function Tasks({ q }: { q: DDNSQuery }) {
   )
 }
 
-function TaskCard({
+/** 记录类型对应的当前 IP:A ↔ IPv4,AAAA ↔ IPv6。 */
+function currentIP(view: TaskView, type: string) {
+  return type === 'AAAA' ? view.status?.ipv6 : type === 'A' ? view.status?.ipv4 : undefined
+}
+
+/** DNS 记录的汇总:有失败 → 失败;记录值和当前 IP 不一致 → 未同步;否则已同步。 */
+function recordSummary(view: TaskView): [string, Tone] {
+  const records = view.status?.records ?? []
+  if (!view.task.enabled) return ['—', 'neutral']
+  if (records.length === 0) return ['暂无记录', 'neutral']
+  const failed = records.filter((r) => r.result === 'error').length
+  if (failed) return [`${failed} 条失败`, 'danger']
+  const stale = records.filter((r) => {
+    const ip = currentIP(view, r.type)
+    return ip && r.ip && r.ip !== ip
+  }).length
+  if (stale) return [`${stale} 条未同步`, 'warning']
+  return [`已同步 ${records.length} 条`, 'success']
+}
+
+/** 记录错误里开头的「域名 类型 」与所在行重复,去掉。 */
+function recordError(r: { domain: string; type: string; error?: string }) {
+  const prefix = `${r.domain} ${r.type} `
+  return r.error?.startsWith(prefix) ? r.error.slice(prefix.length) : r.error
+}
+
+function RecordLines({ view }: { view: TaskView }) {
+  const records = view.status?.records ?? []
+  if (!records.length) return <div className="opacity-60">还没有记录结果</div>
+  return (
+    <ul className="grid gap-0.5">
+      {records.map((r, i) => {
+        const [rl] = RECORD_RESULTS[r.result] ?? [r.result]
+        return (
+          <li key={i} className="break-all">
+            <span className="opacity-60">{r.type}</span> {r.domain} → {r.ip || '—'} <span className="opacity-60">· {rl}</span>
+            {r.error && <div className="opacity-80">{recordError(r)}</div>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function TaskRow({
   view,
   data,
+  expanded,
+  onExpand,
   busy,
   onToggle,
   onRun,
@@ -176,6 +233,8 @@ function TaskCard({
 }: {
   view: TaskView
   data: DDNSData
+  expanded: boolean
+  onExpand: () => void
   busy: boolean
   onToggle: () => void
   onRun: () => void
@@ -188,86 +247,208 @@ function TaskCard({
   const account = task.account ? data.accounts.find((a) => a.id === task.account) : null
   const provider = PROVIDERS[task.provider] ?? task.provider
   const records = status?.records ?? []
-  const facts: [string, string | undefined, string?][] = [
-    ['IP 来源', `${sourceText(task, data.rules)} · ${VERSIONS[task.ip_version] ?? task.ip_version} · 每 ${task.interval_seconds} 秒`],
-    ...(task.ip_version !== 'ipv6' ? ([['IPv4', status?.ipv4 || '—', 'font-mono']] as [string, string, string][]) : []),
-    ...(task.ip_version !== 'ipv4' ? ([['IPv6', status?.ipv6 || '—', 'font-mono']] as [string, string, string][]) : []),
-    ['最近结果', status?.last_result ? (RECORD_RESULTS[status.last_result]?.[0] ?? status.last_result) : '—'],
-    ['最近检查', formatClock(status?.checked_at) || '—'],
-  ]
+  const domains = task.domains ?? []
+  const [sumLabel, sumTone] = recordSummary(view)
+  const source = sourceText(task, data.rules)
+  const lastResult = status?.last_result ? (RECORD_RESULTS[status.last_result]?.[0] ?? status.last_result) : ''
+  const ips = (
+    [
+      ['IPv4', task.ip_version !== 'ipv6' ? status?.ipv4 : undefined],
+      ['IPv6', task.ip_version !== 'ipv4' ? status?.ipv6 : undefined],
+    ] as const
+  ).filter(([k]) => (k === 'IPv4' ? task.ip_version !== 'ipv6' : task.ip_version !== 'ipv4'))
+  const statusHint = (
+    <HintLines
+      title={label}
+      lines={(
+        [
+          ['错误', status?.error],
+          ['最近结果', lastResult],
+          ['最近检查', formatDateTime(status?.checked_at)],
+          ['状态更新', formatDateTime(status?.updated_at)],
+        ] as [string, string | undefined][]
+      ).filter((l): l is [string, string] => !!l[1])}
+    />
+  )
   return (
-    <Card className="grid content-start gap-3 p-4">
-      <div className="flex items-start justify-between gap-3">
+    <li>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 lg:grid-cols-[minmax(9rem,1.1fr)_8rem_minmax(10rem,1.3fr)_minmax(10rem,1.2fr)_7.5rem_5.5rem_auto]">
         <div className="min-w-0">
-          <h3 className="truncate font-semibold">{task.name}</h3>
-          <p className="text-xs text-muted">{provider + (account && account.name !== provider ? ` · ${account.name}` : '')}</p>
+          <button type="button" onClick={onExpand} className="max-w-full text-left font-medium hover:text-accent" aria-expanded={expanded}>
+            <TruncateText as="span" className="block truncate">
+              {task.name}
+            </TruncateText>
+          </button>
+          <Tooltip
+            content={
+              <HintLines
+                title="IP 来源与更新方式"
+                lines={(
+                  [
+                    ['IP 来源', source],
+                    ['IP 版本', VERSIONS[task.ip_version] ?? task.ip_version],
+                    ['检查间隔', `${task.interval_seconds} 秒`],
+                    ['更新方式', provider],
+                    ['账号', account?.name],
+                  ] as [string, string | undefined][]
+                ).filter((l): l is [string, string] => !!l[1])}
+              />
+            }
+          >
+            <p className="truncate text-xs text-muted">
+              {provider + (account && account.name !== provider ? ` · ${account.name}` : '')} · {VERSIONS[task.ip_version] ?? task.ip_version}
+            </p>
+          </Tooltip>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <StatusBadge label={label} tone={tone} />
+        <div className="flex items-center gap-2 justify-self-end lg:justify-self-start">
           <Switch checked={task.enabled} disabled={busy} onCheckedChange={onToggle} aria-label={`启用「${task.name}」`} />
+          <Tooltip content={statusHint}>
+            <span className="inline-flex">
+              <StatusBadge label={label} tone={tone} />
+            </span>
+          </Tooltip>
+        </div>
+        <div className="col-span-2 flex min-w-0 items-center gap-1 lg:col-span-1">
+          <Tooltip
+            content={
+              domains.length > 1 ? (
+                <HintLines title={`${domains.length} 个域名`} lines={[]}>
+                  {domains.join('\n')}
+                </HintLines>
+              ) : undefined
+            }
+          >
+            <span className="truncate font-mono text-[13px]">{domains[0] ?? '—'}</span>
+          </Tooltip>
+          {domains.length > 1 && <span className="shrink-0 rounded bg-surface-2 px-1 text-xs text-muted">+{domains.length - 1}</span>}
+          <CopyIcon label="域名" value={domains[0]} />
+        </div>
+        <div className="col-span-2 grid min-w-0 gap-0.5 lg:col-span-1">
+          {ips.map(([k, ip]) => (
+            <div key={k} className="flex min-w-0 items-center gap-1">
+              <span className="w-8 shrink-0 text-xs text-muted">{k}</span>
+              <Tooltip
+                content={
+                  <HintLines
+                    title={`当前 ${k}`}
+                    lines={[
+                      ['地址', ip || '尚未检测到'],
+                      ['来源', source],
+                    ]}
+                  />
+                }
+              >
+                <span className="truncate font-mono text-[13px]">{ip || '—'}</span>
+              </Tooltip>
+              <CopyIcon label={k + ' 地址'} value={ip} />
+            </div>
+          ))}
+        </div>
+        <Tooltip content={<HintLines title="DNS 记录">{<RecordLines view={view} />}</HintLines>}>
+          <span className="inline-flex justify-self-start">
+            <Badge tone={sumTone}>{sumLabel}</Badge>
+          </span>
+        </Tooltip>
+        <Tooltip
+          content={
+            status?.checked_at ? (
+              <HintLines
+                lines={[
+                  ['最近检查', formatDateTime(status.checked_at)],
+                  ['检查间隔', `${task.interval_seconds} 秒`],
+                ]}
+              />
+            ) : undefined
+          }
+        >
+          <span className="justify-self-end text-xs tabular-nums text-muted lg:justify-self-start">{formatClock(status?.checked_at) || '—'}</span>
+        </Tooltip>
+        <div className="col-span-2 flex items-center justify-end gap-1 lg:col-span-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={onRun}
+            disabled={!task.enabled || busy}
+            aria-label={`立即更新「${task.name}」`}
+            tooltip="立即检查 IP 并更新记录"
+          >
+            立即更新
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-8"
+            onClick={onExpand}
+            aria-expanded={expanded}
+            aria-label={expanded ? '收起详情' : '展开详情'}
+            tooltip={expanded ? '收起' : '展开详情'}
+          >
+            <ChevronDown className={cn('size-4 transition-transform', expanded && 'rotate-180')} />
+          </Button>
         </div>
       </div>
-      <div className="flex flex-wrap gap-1.5">
-        {(task.domains ?? []).map((x) => (
-          <span key={x} className="rounded-md bg-surface-2 px-2 py-0.5 font-mono text-[12px]">
-            {x}
-          </span>
-        ))}
-      </div>
-      <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
-        {facts.map(([k, v, cls]) => (
-          <div key={k} className="contents">
-            <dt className="text-muted">{k}</dt>
-            <dd className={cn('min-w-0 break-words', cls)}>{v}</dd>
+      {expanded && (
+        <div className="grid gap-4 border-t border-dashed border-border bg-surface-2/40 px-4 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+          <DetailList
+            items={[
+              ['IP 来源', `${source} · 每 ${task.interval_seconds} 秒`],
+              ['更新方式', provider + (account ? ` · ${account.name}` : '')],
+              [
+                '域名',
+                <span className="grid gap-0.5 font-mono text-[13px]">
+                  {domains.map((d) => (
+                    <span key={d}>{d}</span>
+                  ))}
+                </span>,
+              ],
+              ['最近结果', lastResult],
+              // 记录各自的错误在右侧列出,这里只显示与记录无关的错误(如取不到 IP)
+              ['错误', records.some((r) => r.error) ? undefined : status?.error],
+              ['状态更新', formatDateTime(status?.updated_at)],
+            ]}
+          />
+          <div className="grid content-start gap-2">
+            <h4 className="text-xs font-medium text-muted">DNS 记录({records.length})</h4>
+            {records.length ? (
+              <ul className="grid gap-1.5">
+                {records.map((r, i) => {
+                  const [rl, rt] = RECORD_RESULTS[r.result] ?? [r.result, 'neutral' as const]
+                  const stale = r.result !== 'error' && r.ip && currentIP(view, r.type) && r.ip !== currentIP(view, r.type)
+                  return (
+                    <li key={`${r.domain}-${r.type}-${i}`} className="grid gap-0.5 text-sm">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <Badge tone={stale ? 'warning' : rt}>{stale ? '未同步' : rl}</Badge>
+                        <span className="text-xs text-muted">{r.type}</span>
+                        <span className="min-w-0 break-all font-mono text-[13px]">{r.domain}</span>
+                        <span className="ml-auto text-xs tabular-nums text-muted">{formatClock(r.updated_at)}</span>
+                      </div>
+                      <div className="flex min-w-0 items-center gap-1 pl-1">
+                        <span className="break-all font-mono text-[13px]">{r.ip || '—'}</span>
+                        <CopyIcon label="记录值" value={r.ip} />
+                      </div>
+                      {r.error && <p className="break-all text-xs text-danger">{recordError(r)}</p>}
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted">还没有记录结果,首次检查完成后显示。</p>
+            )}
           </div>
-        ))}
-        {status?.error && (
-          <div className="contents">
-            <dt className="text-muted">错误</dt>
-            <dd className="min-w-0 break-words text-danger">{status.error}</dd>
+          <div className="flex flex-wrap gap-2 md:col-span-2">
+            <Button size="sm" onClick={onLogs} aria-label={`查看「${task.name}」运行日志`}>
+              运行日志
+            </Button>
+            <Button size="sm" onClick={onEdit} disabled={busy} aria-label={`编辑「${task.name}」`}>
+              编辑
+            </Button>
+            <Button size="sm" variant="ghost" className="ml-auto text-danger" onClick={onDelete} disabled={busy} aria-label={`删除「${task.name}」`}>
+              删除
+            </Button>
           </div>
-        )}
-      </dl>
-      {records.length > 0 && (
-        <details className="group rounded-xl border border-border px-3 py-2">
-          <summary className="flex cursor-pointer list-none items-center gap-1 text-sm font-medium">
-            <ChevronRight className="size-4 transition-transform group-open:rotate-90" />
-            域名记录({records.length})
-          </summary>
-          <ul className="mt-2 grid gap-2">
-            {records.map((r, i) => {
-              const [rl, rt] = RECORD_RESULTS[r.result] ?? [r.result, 'neutral' as const]
-              return (
-                <li key={`${r.domain}-${r.type}-${i}`} className="text-sm">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                    <Badge tone={rt}>{rl}</Badge>
-                    <span className="font-mono">
-                      {r.domain} · {r.type}
-                    </span>
-                    <span className="ml-auto tabular-nums">{formatClock(r.updated_at)}</span>
-                  </div>
-                  <p className="mt-0.5 break-all font-mono text-[13px]">{[r.ip, r.error].filter(Boolean).join(' · ') || '—'}</p>
-                </li>
-              )
-            })}
-          </ul>
-        </details>
+        </div>
       )}
-      <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-        <Button size="sm" variant="soft" onClick={onRun} disabled={!task.enabled || busy} aria-label={`立即更新「${task.name}」`}>
-          立即更新
-        </Button>
-        <Button size="sm" onClick={onLogs} aria-label={`查看「${task.name}」运行日志`}>
-          运行日志
-        </Button>
-        <Button size="sm" onClick={onEdit} disabled={busy} aria-label={`编辑「${task.name}」`}>
-          编辑
-        </Button>
-        <Button size="sm" variant="ghost" className="ml-auto text-danger" onClick={onDelete} disabled={busy} aria-label={`删除「${task.name}」`}>
-          删除
-        </Button>
-      </div>
-    </Card>
+    </li>
   )
 }
 

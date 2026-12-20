@@ -3,14 +3,17 @@ import { Plus, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
-import { Button, Card, Dialog, Input, Select, Switch, TopBar, cn, useConfirm } from '@star/ui'
-import { Copyable, DetailList, EmptyState, FeatureOff, LogView, StatusBadge, type LogEvent } from '../../components/common'
+import { Button, Card, Dialog, Input, Select, Switch, Tooltip, TopBar, TruncateText, cn, useConfirm } from '@star/ui'
+import { CopyIcon, Copyable, DetailList, EmptyState, FeatureOff, HintLines, LogView, StatusBadge, type LogEvent } from '../../components/common'
 import { Tabs } from '../../components/Tabs'
 import { api } from '../../lib/api'
-import { formatClock } from '../../lib/format'
+import { formatClock, formatDateTime } from '../../lib/format'
 import {
   LOG_KINDS,
   externalHTTPS,
+  formatBytes,
+  statusLines,
+  webhookView,
   IP_VERSIONS,
   listenLabel,
   phaseLabel,
@@ -24,6 +27,7 @@ import {
 } from '../../lib/rules'
 import { RuleEditor } from './RuleEditor'
 import { StunSettings } from './StunSettings'
+import { WebhookBadge } from './WebhookBadge'
 
 const TEXT: Record<RuleMode, { title: string; desc: string; noun: string; empty: string }> = {
   stun: {
@@ -179,6 +183,7 @@ function RuleList({ mode }: { mode: RuleMode }) {
                 key={e.rule.id}
                 entry={e}
                 mode={mode}
+                globalWebhook={globalWebhook}
                 busy={busy.has(e.rule.id)}
                 onOpen={() => setSelected(e.rule.id)}
                 onToggle={() => run(e, 'toggle')}
@@ -282,6 +287,7 @@ function useBusy() {
 function RuleRow({
   entry,
   mode,
+  globalWebhook,
   busy,
   onOpen,
   onToggle,
@@ -289,54 +295,161 @@ function RuleRow({
 }: {
   entry: RuleEntry
   mode: RuleMode
+  globalWebhook: WebhookFields
   busy: boolean
   onOpen: () => void
   onToggle: () => void
   onCheck: () => void
 }) {
-  const { rule, status } = entry
+  const { rule, status, traffic: t } = entry
   const [label, tone] = phaseLabel(entry)
   const traffic = trafficText(entry)
+  const local = listenLabel(status?.local || rule.listen, rule.ip_version)
+  const target = targetText(rule)
+  const mapped = status?.mapped
+  const details = statusLines(entry)
+  const unit = rule.protocol === 'udp' ? '会话' : '连接'
+  const mappedHint = mapped && (
+    <HintLines
+      title="公网映射"
+      lines={(
+        [
+          ['地址', mapped],
+          ['STUN 服务器', status?.observer],
+          ['公网验证', status?.verification],
+          ['保活', status?.keepalive],
+          ['最近检测', formatClock(status?.checked_at)],
+        ] as [string, string | undefined][]
+      ).filter((l): l is [string, string] => !!l[1])}
+    />
+  )
+  const mappedCell = (
+    <span className="flex min-w-0 items-center gap-0.5">
+      <Tooltip content={mappedHint}>
+        <span className="truncate font-mono text-[13px]">{mapped || '—'}</span>
+      </Tooltip>
+      <CopyIcon label="公网映射" value={mapped} />
+    </span>
+  )
   return (
     <li
       className={cn(
         'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 md:grid-cols-[minmax(10rem,1.2fr)_9rem_minmax(12rem,1.6fr)_auto]',
         mode === 'stun'
-          ? 'lg:grid-cols-[minmax(10rem,1.2fr)_9rem_minmax(12rem,1.6fr)_minmax(9rem,1fr)_6.5rem_auto]'
+          ? 'lg:grid-cols-[minmax(10rem,1.2fr)_9rem_minmax(12rem,1.6fr)_minmax(11rem,1fr)_6.5rem_auto]'
           : 'lg:grid-cols-[minmax(10rem,1.2fr)_9rem_minmax(12rem,2fr)_6.5rem_auto]',
       )}
     >
       <div className="min-w-0">
-        <button type="button" onClick={onOpen} className="max-w-full truncate text-left font-medium hover:text-accent">
-          {rule.name}
+        <button type="button" onClick={onOpen} className="max-w-full text-left font-medium hover:text-accent">
+          <TruncateText as="span" className="block truncate">
+            {rule.name}
+          </TruncateText>
         </button>
         <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
-          <span className={cn('rounded px-1 font-mono', rule.protocol === 'udp' ? 'bg-accent-soft text-accent' : 'bg-surface-2')}>
-            {rule.protocol.toUpperCase()}
-          </span>
-          {rule.ip_version && <span className="rounded bg-success-soft px-1 font-mono text-success">{rule.ip_version === 'dual' ? 'v4+v6' : 'IPv6'}</span>}
+          <Tooltip content={rule.protocol === 'udp' ? 'UDP 协议' : 'TCP 协议'}>
+            <span className={cn('rounded px-1 font-mono', rule.protocol === 'udp' ? 'bg-accent-soft text-accent' : 'bg-surface-2')}>
+              {rule.protocol.toUpperCase()}
+            </span>
+          </Tooltip>
+          {rule.ip_version && (
+            <Tooltip content={rule.ip_version === 'dual' ? '同一端口同时接收 IPv4 和 IPv6' : '只接收 IPv6 连接'}>
+              <span className="rounded bg-success-soft px-1 font-mono text-success">{rule.ip_version === 'dual' ? 'v4+v6' : 'IPv6'}</span>
+            </Tooltip>
+          )}
           {rule.mode === 'forward' ? '端口转发' : 'STUN 穿透'}
         </div>
       </div>
       <div className="flex items-center gap-2 justify-self-end md:justify-self-start">
         <Switch checked={rule.enabled} disabled={busy} onCheckedChange={onToggle} aria-label={`启用「${rule.name}」`} />
-        <StatusBadge label={label} tone={tone} />
+        <Tooltip content={details.length ? <HintLines title={label} lines={details} /> : undefined}>
+          <span className="inline-flex">
+            <StatusBadge label={label} tone={tone} />
+          </span>
+        </Tooltip>
       </div>
       <div className="col-span-2 min-w-0 text-sm md:col-span-1">
-        <div className="truncate font-mono text-[13px]">{listenLabel(status?.local || rule.listen, rule.ip_version)}</div>
-        <div className="truncate font-mono text-xs text-muted">→ {targetText(rule)}</div>
-        {traffic && <div className="truncate text-xs text-muted">{traffic}</div>}
+        <div className="flex min-w-0 items-center gap-0.5">
+          <Tooltip
+            content={
+              <HintLines
+                title="本地监听"
+                lines={(
+                  [
+                    ['地址', local],
+                    ['网卡', status?.network],
+                    ['配置', rule.listen],
+                  ] as [string, string | undefined][]
+                ).filter((l): l is [string, string] => !!l[1])}
+              />
+            }
+          >
+            <span className="truncate font-mono text-[13px]">{local}</span>
+          </Tooltip>
+          <CopyIcon label="本地监听地址" value={status?.local} />
+        </div>
+        <div className="flex min-w-0 items-center gap-0.5 text-xs text-muted">
+          <TruncateText as="span" className="truncate font-mono" full={`转发目标:${target}`}>
+            → {target}
+          </TruncateText>
+          {!rule.bind_only && <CopyIcon label="转发目标" value={rule.target} className="size-5" />}
+        </div>
+        {traffic && (
+          <Tooltip
+            content={
+              t && (t.total || t.bytes_in || t.bytes_out) ? (
+                <HintLines
+                  title="转发流量(本次启动以来)"
+                  lines={[
+                    ['收', `${formatBytes(t.bytes_in)}(公网客户端 → 目标)`],
+                    ['发', `${formatBytes(t.bytes_out)}(目标 → 公网客户端)`],
+                    [`当前${unit}`, String(t.active ?? 0)],
+                    [`累计${unit}`, String(t.total ?? 0)],
+                  ]}
+                />
+              ) : undefined
+            }
+          >
+            <div className="truncate text-xs text-muted">{traffic}</div>
+          </Tooltip>
+        )}
       </div>
       {mode === 'stun' && (
-        <div className="min-w-0 max-lg:hidden">
-          <div className="truncate font-mono text-[13px]">{status?.mapped || '—'}</div>
-          <div className="text-xs text-muted">公网映射</div>
+        <div className="grid min-w-0 justify-items-start gap-1 max-lg:hidden">
+          {mappedCell}
+          <WebhookBadge entry={entry} global={globalWebhook} onOpen={onOpen} />
         </div>
       )}
-      <div className="text-xs tabular-nums text-muted max-lg:hidden">{formatClock(status?.checked_at) || '—'}</div>
-      <div className="col-span-2 flex gap-1 md:col-span-1 md:justify-end">
-        {mode === 'stun' && status?.mapped && <span className="mr-auto self-center truncate font-mono text-[13px] lg:hidden">{status.mapped}</span>}
-        <Button size="sm" variant="ghost" onClick={onCheck} disabled={!rule.enabled || busy} aria-label={`立即检测「${rule.name}」`}>
+      <Tooltip
+        content={
+          status?.checked_at ? (
+            <HintLines
+              title="最近检测"
+              lines={[
+                ['时间', formatDateTime(status.checked_at)],
+                ['检测间隔', `${rule.interval_seconds || 15} 秒`],
+              ]}
+            />
+          ) : undefined
+        }
+      >
+        <div className="justify-self-start text-xs tabular-nums text-muted max-lg:hidden">{formatClock(status?.checked_at) || '—'}</div>
+      </Tooltip>
+      <div className="col-span-2 flex flex-wrap items-center gap-1 md:col-span-1 md:justify-end">
+        {mode === 'stun' && (
+          <div className="mr-auto flex min-w-0 flex-wrap items-center gap-1 lg:hidden">
+            {mapped && mappedCell}
+            <WebhookBadge entry={entry} global={globalWebhook} onOpen={onOpen} />
+          </div>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={onCheck}
+          disabled={!rule.enabled || busy}
+          aria-label={`立即检测「${rule.name}」`}
+          tooltip="立即检测一次映射与连通性"
+        >
           检测
         </Button>
         <Button size="sm" variant="secondary" onClick={onOpen} aria-label={`查看「${rule.name}」详情`}>
@@ -381,8 +494,7 @@ function RuleDetails({
   const [label, tone] = phaseLabel(shown)
   const local = listenLabel(status?.local || rule.listen, rule.ip_version)
   const https = externalHTTPS(status?.https_url)
-  const webhookTrigger = rule.webhook_global ? globalWebhook.webhook_trigger : rule.webhook_trigger
-  const webhookWaiting = (rule.webhook_url || rule.webhook_global) && (webhookTrigger === 'mapped' ? '等待 STUN 公网映射' : '等待公网验证')
+  const webhook = webhookView(shown, globalWebhook)
 
   return (
     <Dialog
@@ -455,6 +567,32 @@ function RuleDetails({
                 ]}
               />
             </section>
+            {webhook && (
+              <section className="grid gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold">Webhook 同步</h3>
+                  <StatusBadge label={webhook.label} tone={webhook.tone} />
+                </div>
+                <p className={cn('text-sm', webhook.tone === 'danger' ? 'text-danger' : webhook.tone === 'warning' ? 'text-warning' : 'text-muted')}>
+                  {webhook.summary}
+                </p>
+                {webhook.lines.length > 0 && (
+                  <DetailList
+                    items={webhook.lines.map(([k, v]) => [
+                      k === '最近失败' ? '错误' : k,
+                      k === '外部已知' && status?.webhook_sent ? (
+                        <span className="inline-flex flex-wrap items-center gap-x-2">
+                          <Copyable label="外部已知地址" value={status.webhook_sent} />
+                          <span className="text-xs text-muted">{formatDateTime(status.webhook_sent_at)} 送达</span>
+                        </span>
+                      ) : (
+                        v
+                      ),
+                    ])}
+                  />
+                )}
+              </section>
+            )}
             <section className="grid gap-2">
               <h3 className="text-sm font-semibold">运行详情</h3>
               <DetailList
@@ -465,7 +603,6 @@ function RuleDetails({
                   ['保活', status?.keepalive],
                   ['NAT-PMP 网关', status?.gateway || rule.natpmp_gateway],
                   ['UPnP', status?.upnp || (rule.upnp ? '等待映射' : '')],
-                  ['Webhook', status?.webhook || webhookWaiting],
                   ['流量', trafficText(shown)],
                   ['错误', status?.error],
                   ['最近检测', formatClock(status?.checked_at) || '—'],
