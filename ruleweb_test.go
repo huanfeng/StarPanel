@@ -25,26 +25,18 @@ func TestRuleWebGuardsAndAssets(t *testing.T) {
 		t.Fatalf("rules accepted a foreign Host: %d %s", w.Code, w.Body)
 	}
 	for _, asset := range []struct{ path, contentType, content string }{
-		{"/", "text/html", `src="/overview.js"`},
-		{"/traversal", "text/html", `data-mode="stun"`},
-		{"/forward", "text/html", `data-mode="forward"`},
-		{"/overview.js", "text/javascript", "/api/overview"},
-		{diagnosticsPath, "text/html", `src="/status.js"`},
-		{"/rules.js", "text/javascript", "/api/rules"},
-		{"/console.css", "text/css", ".console-shell"},
+		{"/", "text/html", `<div id="root">`},
+		{"/traversal", "text/html", `<div id="root">`},
+		{"/favicon.svg", "image/svg+xml", "<svg"},
 	} {
 		w := sendRuleWebTestRequest(handler, http.MethodGet, app.host, asset.path, "", "")
 		if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), asset.contentType) || !strings.Contains(w.Body.String(), asset.content) {
 			t.Fatalf("unexpected response for %s: %d (%s)", asset.path, w.Code, w.Header().Get("Content-Type"))
 		}
 		csp := w.Header().Get("Content-Security-Policy")
-		if w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(csp, "script-src 'self'") ||
-			!strings.Contains(csp, "style-src 'self'") {
+		if !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "style-src 'self'") {
 			t.Fatalf("missing asset headers for %s: %v", asset.path, w.Header())
 		}
-	}
-	if w := sendRuleWebTestRequest(handler, http.MethodGet, app.host, "/rules", "", ""); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/traversal" {
-		t.Fatalf("legacy /rules must redirect to /traversal: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	const body = `{"name":"unauthorized","mode":"forward","protocol":"tcp","listen":"127.0.0.1:0","target":"127.0.0.1:8080"}`
 	for _, request := range []struct{ path, token string }{

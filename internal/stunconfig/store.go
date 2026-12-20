@@ -2,6 +2,7 @@ package stunconfig
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,9 +27,12 @@ const (
 var ErrProtocol = errors.New("协议必须为 TCP 或 UDP")
 
 // Config 是每个协议的一份全局服务器列表，按顺序优先；空列表表示使用内置默认列表。
+// FeedURL 是「从在线列表导入」的下载地址，空串表示内置默认地址。
 type Config struct {
 	TCPServers []string `json:"tcp_servers"`
 	UDPServers []string `json:"udp_servers"`
+	TCPFeedURL string   `json:"tcp_feed_url,omitempty"`
+	UDPFeedURL string   `json:"udp_feed_url,omitempty"`
 }
 
 type Snapshot struct {
@@ -39,6 +43,8 @@ type Snapshot struct {
 	BuiltinUDPServers   []string  `json:"builtin_udp_servers"`
 	EffectiveTCPServers []string  `json:"effective_tcp_servers"`
 	EffectiveUDPServers []string  `json:"effective_udp_servers"`
+	DefaultTCPFeedURL   string    `json:"default_tcp_feed_url"`
+	DefaultUDPFeedURL   string    `json:"default_udp_feed_url"`
 }
 
 type settings struct {
@@ -138,16 +144,22 @@ func (s *Store) SetDiagnostic(protocol string, servers *[]string) error {
 	return nil
 }
 
-// Fetch downloads the public always-online list for one protocol and returns
-// its first entries. Nothing is saved: the page puts them into the list for review.
-func (s *Store) Fetch(ctx context.Context, protocol string) ([]string, error) {
-	source := DefaultUDPFeedURL
-	switch protocol {
-	case "tcp":
-		source = DefaultTCPFeedURL
-	case "udp":
-	default:
+// Fetch downloads the online list for one protocol and returns its first entries.
+// source overrides the saved address (the page may try one before saving); empty
+// uses the saved address, or the built-in one. Nothing is saved: the page puts
+// the entries into the list for review.
+func (s *Store) Fetch(ctx context.Context, protocol, source string) ([]string, error) {
+	if protocol != "tcp" && protocol != "udp" {
 		return nil, ErrProtocol
+	}
+	source, err := normalizeFeedURL(source, "")
+	if err != nil {
+		return nil, err
+	}
+	if source == "" {
+		s.mu.RLock()
+		source = feedURL(protocol, s.saved.Config)
+		s.mu.RUnlock()
 	}
 	servers, err := fetchFeed(ctx, s.transport, source)
 	if err != nil {
@@ -161,6 +173,8 @@ func (s *Store) snapshot() Snapshot {
 		Config: Config{
 			TCPServers: slices.Clone(s.saved.TCPServers),
 			UDPServers: slices.Clone(s.saved.UDPServers),
+			TCPFeedURL: s.saved.TCPFeedURL,
+			UDPFeedURL: s.saved.UDPFeedURL,
 		},
 		TCPDiagnostic:       cloneSelection(s.saved.TCPDiagnostic),
 		UDPDiagnostic:       cloneSelection(s.saved.UDPDiagnostic),
@@ -168,7 +182,17 @@ func (s *Store) snapshot() Snapshot {
 		BuiltinUDPServers:   slices.Clone(s.fallbackUDP),
 		EffectiveTCPServers: effective(s.saved.TCPServers, s.fallbackTCP),
 		EffectiveUDPServers: effective(s.saved.UDPServers, s.fallbackUDP),
+		DefaultTCPFeedURL:   DefaultTCPFeedURL,
+		DefaultUDPFeedURL:   DefaultUDPFeedURL,
 	}
+}
+
+// feedURL 返回某协议实际使用的在线列表地址。
+func feedURL(protocol string, c Config) string {
+	if protocol == "tcp" {
+		return cmp.Or(c.TCPFeedURL, DefaultTCPFeedURL)
+	}
+	return cmp.Or(c.UDPFeedURL, DefaultUDPFeedURL)
 }
 
 func cloneSelection(active *[]string) *[]string {
@@ -193,6 +217,12 @@ func (c *Config) normalize() error {
 	}
 	if c.UDPServers, err = normalizeList(c.UDPServers); err != nil {
 		return fmt.Errorf("UDP STUN 服务器: %w", err)
+	}
+	if c.TCPFeedURL, err = normalizeFeedURL(c.TCPFeedURL, DefaultTCPFeedURL); err != nil {
+		return fmt.Errorf("TCP 在线列表: %w", err)
+	}
+	if c.UDPFeedURL, err = normalizeFeedURL(c.UDPFeedURL, DefaultUDPFeedURL); err != nil {
+		return fmt.Errorf("UDP 在线列表: %w", err)
 	}
 	return nil
 }
@@ -277,6 +307,9 @@ func (l legacySettings) migrate(fallbackTCP, fallbackUDP []string) (settings, er
 		return settings{}, fmt.Errorf("UDP STUN 服务器: %w", err)
 	}
 	next.TCPDiagnostic, next.UDPDiagnostic = l.TCPDiagnostic, l.UDPDiagnostic
+	// 旧格式自定义过的在线列表地址一并保留；无效的地址丢弃，回到内置默认地址。
+	next.TCPFeedURL, _ = normalizeFeedURL(cmp.Or(l.TCPFeedURL, l.TCPFeed.URL), DefaultTCPFeedURL)
+	next.UDPFeedURL, _ = normalizeFeedURL(cmp.Or(l.UDPFeedURL, l.UDPFeed.URL), DefaultUDPFeedURL)
 	return next, nil
 }
 

@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -52,11 +51,11 @@ func TestAdminLoginProtectsConsoleAndExpires(t *testing.T) {
 	}
 	csrf := func(response *httptest.ResponseRecorder) string {
 		t.Helper()
-		match := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(response.Body.String())
-		if match == nil {
-			t.Fatal("missing form token")
+		var body struct{ CSRF string }
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.CSRF == "" {
+			t.Fatalf("missing token in %q", response.Body.String())
 		}
-		return match[1]
+		return body.CSRF
 	}
 	page := request(http.MethodGet, "/", nil, nil, "")
 	expect(page, http.StatusSeeOther)
@@ -65,12 +64,12 @@ func TestAdminLoginProtectsConsoleAndExpires(t *testing.T) {
 	}
 	expect(request(http.MethodGet, "/api/rules", nil, nil, ""), http.StatusUnauthorized)
 	expect(request(http.MethodGet, "/favicon.ico", nil, nil, ""), http.StatusNoContent)
-	expect(request(http.MethodGet, "/console.css", nil, nil, ""), http.StatusNoContent)
+	expect(request(http.MethodGet, "/login", nil, nil, ""), http.StatusNoContent)
 	form := url.Values{"username": {"operator"}, "password": {"test password only"}}
 	expect(request(http.MethodPost, "/login", form, nil, "same-origin"), http.StatusForbidden)
 	login := func() *http.Cookie {
 		t.Helper()
-		page := request(http.MethodGet, "/login", nil, nil, "")
+		page := request(http.MethodGet, "/api/login", nil, nil, "")
 		expect(page, http.StatusOK)
 		form.Set("csrf", csrf(page))
 		cookie := page.Result().Cookies()[0]
@@ -85,8 +84,10 @@ func TestAdminLoginProtectsConsoleAndExpires(t *testing.T) {
 	}
 	session := login()
 	expect(request(http.MethodGet, "/api/rules", nil, session, "same-origin"), http.StatusNoContent)
-	confirmation := request(http.MethodGet, "/logout", nil, session, "same-origin")
-	expect(confirmation, http.StatusOK)
+	expect(request(http.MethodGet, "/logout", nil, session, "same-origin"), http.StatusSeeOther)
+	expect(request(http.MethodGet, "/api/rules", nil, session, "same-origin"), http.StatusNoContent)
+	expect(request(http.MethodGet, "/login", nil, session, "same-origin"), http.StatusSeeOther)
+	confirmation := request(http.MethodGet, "/api/session", nil, session, "same-origin")
 	expect(request(http.MethodGet, "/", nil, session, "same-origin"), http.StatusNoContent)
 	expect(request(http.MethodPost, "/logout", url.Values{"csrf": {"wrong"}}, session, "same-origin"), http.StatusForbidden)
 	logout := url.Values{"csrf": {csrf(confirmation)}}
@@ -140,7 +141,7 @@ func TestAdminLoginLimitsFailedAttempts(t *testing.T) {
 	auth.now = func() time.Time { return now }
 	handler := auth.wrap(http.NotFoundHandler())
 	get := httptest.NewRecorder()
-	handler.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/login", nil))
+	handler.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/login", nil))
 	cookie := get.Result().Cookies()[0]
 	if cookie.Secure {
 		t.Fatal("local HTTP login cookie unexpectedly marked Secure")
@@ -213,7 +214,7 @@ func (h *loginHarness) login(remember string) *http.Cookie {
 	h.auth.mu.Lock()
 	h.auth.rateEnds = time.Time{} // 测试里多次登录，不受限速影响
 	h.auth.mu.Unlock()
-	page := h.do(http.MethodGet, "/login", nil, nil)
+	page := h.do(http.MethodGet, "/api/login", nil, nil)
 	login := page.Result().Cookies()[0]
 	form := url.Values{"username": {"operator"}, "password": {"test password only"}, "csrf": {login.Value}}
 	if remember != "" {
@@ -248,26 +249,6 @@ func TestAdminSessionLifetimeFollowsRememberChoice(t *testing.T) {
 		if got != tc.want {
 			t.Fatalf("remember=%q server lifetime %v, want %v", tc.remember, got, tc.want)
 		}
-	}
-}
-
-func TestAdminLoginAssetsAreServedWithoutLogin(t *testing.T) {
-	now := time.Now()
-	h := newLoginHarness(t, "", &now)
-	if h.do(http.MethodGet, "/login.js", nil, nil).Code != http.StatusNoContent {
-		t.Fatal("/login.js must pass through before login")
-	}
-	if h.do(http.MethodPost, "/login.js", url.Values{}, nil).Code != http.StatusUnauthorized {
-		t.Fatal("only GET/HEAD of /login.js may bypass authentication")
-	}
-	body := h.do(http.MethodGet, "/login", nil, nil).Body.String()
-	for _, want := range []string{`name="remember"`, `autocomplete="username"`, `autocomplete="current-password"`, `src="/login.js"`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("login page lacks %s", want)
-		}
-	}
-	if strings.Contains(body, `name="remember-username"`) {
-		t.Fatal("the remember-username checkbox must not be submitted to the server")
 	}
 }
 

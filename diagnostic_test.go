@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,11 +30,11 @@ func TestTCPDiagnosticUsesSavedSelectionAndShowsBothExitRegions(t *testing.T) {
 	}
 	app := &webApp{ctx: t.Context(), cfg: webConfig{network: "udp4"}, host: "127.0.0.1:8789", csrf: "diag-csrf", stunSettings: store}
 	handler := app.routes()
-	form := url.Values{"action": {"probe-config"}, "protocol": {"tcp"}, "source": {"custom"}, "server": {us, china}}
+	body := `{"protocol":"tcp","source":"custom","servers":["` + us + `","` + china + `"]}`
 	send := func(csrf string) *httptest.ResponseRecorder {
-		form.Set("csrf", csrf)
-		req := httptest.NewRequest(http.MethodPost, "http://"+app.host+"/action", strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req := httptest.NewRequest(http.MethodPost, "http://"+app.host+"/api/diagnostics/probe-config", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrf)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		return w
@@ -43,7 +42,7 @@ func TestTCPDiagnosticUsesSavedSelectionAndShowsBothExitRegions(t *testing.T) {
 	if w := send("wrong"); w.Code != http.StatusForbidden {
 		t.Fatalf("CSRF guard returned %d", w.Code)
 	}
-	if w := send(app.csrf); w.Code != http.StatusSeeOther || w.Header().Get("Location") != diagnosticsPath {
+	if w := send(app.csrf); w.Code != http.StatusAccepted {
 		t.Fatalf("save and run returned %d %s", w.Code, w.Body)
 	}
 	app.jobs.Wait()
@@ -65,10 +64,10 @@ func TestTCPDiagnosticUsesSavedSelectionAndShowsBothExitRegions(t *testing.T) {
 		t.Fatalf("diagnostic selection was not saved: %v", saved)
 	}
 	res := httptest.NewRecorder()
-	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "http://"+app.host+diagnosticsPath, nil))
-	for _, want := range []string{`data-region="US"`, `data-region="CN"`, "出口 IP 不一致", "IP Geolocation by DB-IP", "2 / 2 台服务器"} {
+	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "http://"+app.host+"/api/diagnostics", nil))
+	for _, want := range []string{`"mapped_region":"US"`, `"mapped_region":"CN"`, `"distinct_ips":2`, `"responded":2`} {
 		if !strings.Contains(res.Body.String(), want) {
-			t.Errorf("diagnostic page missing %s", want)
+			t.Errorf("diagnostic state missing %s", want)
 		}
 	}
 }

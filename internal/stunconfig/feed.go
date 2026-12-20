@@ -25,6 +25,22 @@ const (
 	feedTimeout       = 8 * time.Second
 )
 
+// ErrFeedURL 表示在线列表地址无效（请求错误，而不是下载失败）。
+var ErrFeedURL = errors.New("地址须为 http:// 或 https:// 开头的有效 URL")
+
+// normalizeFeedURL 校验在线列表地址：须为 http(s) 直链。空串或等于 builtin 时返回空串（跟随内置地址）。
+func normalizeFeedURL(raw, builtin string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == builtin {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(raw) > 2048 {
+		return "", ErrFeedURL
+	}
+	return raw, nil
+}
+
 func fetchFeed(ctx context.Context, transport http.RoundTripper, source string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, feedTimeout)
 	defer cancel()

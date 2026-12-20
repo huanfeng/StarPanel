@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/netip"
 	"time"
 
@@ -85,19 +84,6 @@ func (a *webApp) diagnosticChoices() (tcp, udp diagnosticChoices) {
 			snapshot.TCPServers, snapshot.BuiltinTCPServers),
 		build("udp", a.globalDiagnosticServers("udp"), snapshot.UDPDiagnostic,
 			snapshot.UDPServers, snapshot.BuiltinUDPServers)
-}
-
-func (a *webApp) startDiagnostic(w http.ResponseWriter, r *http.Request) bool {
-	conflict, err := a.runDiagnostic(r.PostForm.Get("action"), r.PostForm.Get("protocol"), r.PostForm.Get("source"), r.PostForm["server"])
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return false
-	}
-	if conflict {
-		http.Redirect(w, r, diagnosticsPath+"?busy=1", http.StatusSeeOther)
-		return false
-	}
-	return true
 }
 
 // runDiagnostic 启动 UDP/TCP 网络检测；probe-config 先保存诊断服务器选择（source 为 inherit 或 custom）。

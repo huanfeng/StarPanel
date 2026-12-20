@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -21,30 +21,33 @@ func TestWebAllowsOnlyLoopbackHostAndCSRFActions(t *testing.T) {
 		state: webStatus{Probe: &stun.Report{Mapping: "insufficient-data", Samples: []stun.Sample{{Server: "demo", Mapped: "8.8.8.8:7689"}}}},
 	}
 	handler := app.routes()
-	send := func(method, host, path string, form url.Values) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, "http://"+host+path, strings.NewReader(form.Encode()))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		return w
-	}
-	if w := send(http.MethodGet, "example.com:8789", "/", nil); w.Code != http.StatusForbidden {
+	if w := sendDiagnostic(handler, http.MethodGet, "example.com:8789", "/", ""); w.Code != http.StatusForbidden {
 		t.Fatalf("foreign Host got %d", w.Code)
 	}
-	if w := send(http.MethodPost, app.host, "/action?csrf=test-csrf", url.Values{"action": {"code"}}); w.Code != http.StatusForbidden {
+	if w := sendDiagnostic(handler, http.MethodPost, app.host, "/api/diagnostics/code?csrf=test-csrf", ""); w.Code != http.StatusForbidden {
 		t.Fatalf("query-only CSRF got %d", w.Code)
 	}
-	if w := send(http.MethodPost, app.host, "/action", url.Values{"action": {"code"}, "csrf": {app.csrf}}); w.Code != http.StatusSeeOther || app.code == "" {
+	if w := sendDiagnostic(handler, http.MethodPost, app.host, "/api/diagnostics/code", app.csrf); w.Code != http.StatusOK || app.code == "" {
 		t.Fatalf("valid code request got %d", w.Code)
 	}
-	if w := send(http.MethodGet, app.host, diagnosticsPath, nil); w.Code != http.StatusOK ||
+	if w := sendDiagnostic(handler, http.MethodGet, app.host, "/api/diagnostics", ""); w.Code != http.StatusOK ||
 		!strings.Contains(w.Body.String(), app.code) || !strings.Contains(w.Body.String(), "8.8.8.8:7689") {
-		t.Fatalf("unexpected home response: %d %s", w.Code, w.Body.String())
+		t.Fatalf("unexpected diagnostics response: %d %s", w.Code, w.Body.String())
 	}
-	if w := send(http.MethodGet, app.host, "/api/status", nil); w.Code != http.StatusOK ||
+	if w := sendDiagnostic(handler, http.MethodGet, app.host, "/api/status", ""); w.Code != http.StatusOK ||
 		strings.Contains(w.Body.String(), app.code) || !strings.Contains(w.Body.String(), "8.8.8.8:7689") {
 		t.Fatalf("unexpected status response: %d %s", w.Code, w.Body.String())
 	}
+}
+
+func sendDiagnostic(handler http.Handler, method, host, path, csrf string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "http://"+host+path, nil)
+	if csrf != "" {
+		r.Header.Set("X-CSRF-Token", csrf)
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	return w
 }
 
 func TestObservedEndpointRejectsAmbiguousMappings(t *testing.T) {
@@ -66,37 +69,20 @@ func TestManualProbeJoinsActiveProbeAndReportsPunchConflict(t *testing.T) {
 	app := &webApp{host: "127.0.0.1:8789", csrf: "test-csrf"}
 	handler := app.routes()
 	post := func() *httptest.ResponseRecorder {
-		form := url.Values{"action": {"probe"}, "csrf": {app.csrf}}
-		r := httptest.NewRequest(http.MethodPost, "http://"+app.host+"/action", strings.NewReader(form.Encode()))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		return w
-	}
-	get := func(path string) *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+app.host+path, nil))
-		return w
+		return sendDiagnostic(handler, http.MethodPost, app.host, "/api/diagnostics/probe", app.csrf)
 	}
 
 	app.state.Busy = probeJob
-	if w := post(); w.Code != http.StatusSeeOther || w.Header().Get("Location") != diagnosticsPath {
-		t.Fatalf("active probe got %d %s", w.Code, w.Header().Get("Location"))
+	if w := post(); w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), probeJob) {
+		t.Fatalf("active probe got %d %s", w.Code, w.Body)
 	}
-	if body := get(diagnosticsPath).Body.String(); !strings.Contains(body, `src="/status.js"`) ||
-		!strings.Contains(body, `data-busy="网络检测"`) || !strings.Contains(body, `data-job disabled`) {
-		t.Fatal("active probe page is missing live status or an in-progress button")
-	}
-	if w := get("/status.js"); w.Code != http.StatusOK || w.Body.Len() == 0 {
-		t.Fatalf("live status script unavailable: %d", w.Code)
+	if body := sendDiagnostic(handler, http.MethodGet, app.host, "/api/diagnostics", "").Body.String(); !strings.Contains(body, `"busy":"网络检测"`) {
+		t.Fatalf("diagnostics state lacks the running job: %s", body)
 	}
 
 	app.state.Busy = punchJob
-	if w := post(); w.Code != http.StatusSeeOther || w.Header().Get("Location") != diagnosticsPath+"?busy=1" {
-		t.Fatalf("conflicting probe got %d %s", w.Code, w.Header().Get("Location"))
-	}
-	if body := get(diagnosticsPath + "?busy=1").Body.String(); !strings.Contains(body, "本次未启动") {
-		t.Fatal("the conflict page did not explain the rejected action")
+	if w := post(); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "本次未启动") {
+		t.Fatalf("conflicting probe got %d %s", w.Code, w.Body)
 	}
 }
 
@@ -104,26 +90,36 @@ func TestSTUNResultShowsSummaryForMixedResultsAndTotalLoss(t *testing.T) {
 	app := &webApp{host: "127.0.0.1:8789"}
 	handler := app.routes()
 	for _, tc := range []struct {
-		report stun.Report
-		want   []string
+		report    stun.Report
+		responded int
+		want      []string
 	}{
 		{
 			report: stun.Report{Mapping: "same-across-tested-destinations", Samples: []stun.Sample{
 				{Mapped: "8.8.8.8:7689"}, {Mapped: "8.8.8.8:7689"}, {Error: "binding response timed out"},
 			}},
-			want: []string{"2 / 3 台服务器", "已获得外部 UDP 映射", "8.8.8.8:7689", "多个目标看到同一映射", "binding response timed out"},
+			responded: 2,
+			want:      []string{"8.8.8.8:7689", "多个目标看到同一映射", "binding response timed out"},
 		},
 		{
-			report: stun.Report{Mapping: "insufficient-data", Samples: []stun.Sample{{Error: "binding response timed out"}}},
-			want:   []string{"0 / 1 台服务器", "未获得外部 UDP 映射", "本次无法判断 UDP 打洞是否可行"},
+			report:    stun.Report{Mapping: "insufficient-data", Samples: []stun.Sample{{Error: "binding response timed out"}}},
+			responded: 0,
+			want:      []string{"本次无法判断 UDP 打洞是否可行"},
 		},
 	} {
 		app.state.Probe = &tc.report
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+app.host+diagnosticsPath, nil))
+		w := sendDiagnostic(handler, http.MethodGet, app.host, "/api/diagnostics", "")
+		var state struct {
+			UDP struct {
+				Responded int `json:"responded"`
+			} `json:"udp"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil || state.UDP.Responded != tc.responded {
+			t.Errorf("responded = %d, want %d (%v)", state.UDP.Responded, tc.responded, err)
+		}
 		for _, want := range tc.want {
 			if !strings.Contains(w.Body.String(), want) {
-				t.Errorf("expected %q in STUN result page", want)
+				t.Errorf("expected %q in diagnostics state", want)
 			}
 		}
 	}

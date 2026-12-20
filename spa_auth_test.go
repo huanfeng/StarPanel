@@ -87,36 +87,40 @@ func TestSPALoginFlowUsesJSON(t *testing.T) {
 func TestSPAStaticFilesNeedNoLoginButDataDoes(t *testing.T) {
 	now := time.Now()
 	h := newLoginHarness(t, "", &now)
-	for _, p := range []string{"/next", "/next/", "/next/login", "/next/assets/index.js"} {
+	for _, p := range []string{"/login", "/favicon.ico", "/favicon.svg", "/theme-init.js"} {
 		if code := h.do(http.MethodGet, p, nil, nil).Code; code != http.StatusNoContent {
 			t.Fatalf("GET %s before login = %d, want pass-through", p, code)
 		}
 	}
-	if code := h.do(http.MethodPost, "/next/", url.Values{}, nil).Code; code != http.StatusUnauthorized {
-		t.Fatalf("POST /next/ before login = %d", code)
+	if code := h.do(http.MethodPost, "/favicon.svg", url.Values{}, nil).Code; code != http.StatusUnauthorized {
+		t.Fatalf("POST /favicon.svg before login = %d", code)
 	}
 	if code := h.doJSON(http.MethodGet, "/api/session", nil).Code; code != http.StatusUnauthorized {
 		t.Fatalf("/api/session before login = %d", code)
 	}
-	if code := h.do(http.MethodGet, "/nextdoor", nil, nil).Code; code != http.StatusSeeOther {
-		t.Fatalf("/nextdoor must still require login, got %d", code)
+	// 页面路径（前端路由）未登录时直接转到登录页，不先加载前端再跳转
+	for _, p := range []string{"/", "/traversal", "/assets/missing.js", "/../index.html"} {
+		w := h.do(http.MethodGet, p, nil, nil)
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
+			t.Fatalf("GET %s before login = %d %q, want redirect to /login", p, w.Code, w.Header().Get("Location"))
+		}
 	}
 }
 
 func TestSPAHandlerFallsBackToIndex(t *testing.T) {
 	h := spaHandler()
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/next", nil))
-	if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/next/" {
-		t.Fatalf("/next = %d %q", w.Code, w.Header().Get("Location"))
-	}
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/next/settings", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/settings", nil))
 	// 未构建前端时提示构建；已构建时返回 index.html
 	if w.Code != http.StatusOK && w.Code != http.StatusNotFound {
-		t.Fatalf("/next/settings = %d", w.Code)
+		t.Fatalf("/settings = %d", w.Code)
 	}
-	if w.Code == http.StatusOK && !strings.Contains(w.Body.String(), `<div id="root">`) {
-		t.Fatal("client routes must be served index.html")
+	if w.Code == http.StatusOK && (!strings.Contains(w.Body.String(), `<div id="root">`) || w.Header().Get("Cache-Control") != "no-cache") {
+		t.Fatal("client routes must be served a revalidated index.html")
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/unknown", nil))
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"error"`) {
+		t.Fatalf("unknown API = %d %q, want JSON 404", w.Code, w.Body.String())
 	}
 }

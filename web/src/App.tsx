@@ -85,6 +85,9 @@ function Routing() {
         <Route path="/proxy" element={<ProxyPage />} />
         <Route path="/certs" element={<CertsPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />
+        {/* 旧版界面的地址 */}
+        <Route path="/rules" element={<Navigate to="/traversal" replace />} />
+        <Route path="/stun" element={<Navigate to="/traversal?tab=settings" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

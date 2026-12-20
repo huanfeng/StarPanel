@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"errors"
-	"io"
 	"net/http"
 	"net/netip"
 	"time"
@@ -12,15 +10,6 @@ import (
 	"starpanel/internal/ddns"
 	"starpanel/internal/publish"
 )
-
-//go:embed ddns.html
-var ddnsHTML string
-
-//go:embed ddns.js
-var ddnsJS string
-
-//go:embed ddns-accounts.js
-var ddnsAccountsJS string
 
 // ddnsRuleEndpoints 把规则当前的公网映射提供给 DDNS 作为 IP 来源。
 // 规则已启用且公网验证通过（reachable）时标记为 Verified；配置了公网探针时标记为 Probed，
@@ -45,14 +34,6 @@ func (a *webApp) ddnsRuleEndpoints() []ddns.RuleEndpoint {
 }
 
 func (a *webApp) ddnsRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /ddns", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, ddnsHTML)
-	})
-	mux.HandleFunc("GET /ddns.js", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = io.WriteString(w, ddnsJS)
-	})
 	mux.HandleFunc("GET /api/ddns", func(w http.ResponseWriter, _ *http.Request) {
 		m := a.ddnsM()
 		if m == nil {
@@ -79,10 +60,6 @@ func (a *webApp) ddnsRoutes(mux *http.ServeMux) {
 			HTTPURLs   map[string][]string  `json:"default_http_urls"`
 		}{a.csrf, m.List(), m.Accounts(), ddns.SystemInterfaces(), rules,
 			map[string][]string{"ipv4": ddns.DefaultHTTPURLs("ipv4"), "ipv6": ddns.DefaultHTTPURLs("ipv6")}})
-	})
-	mux.HandleFunc("GET /ddns-accounts.js", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = io.WriteString(w, ddnsAccountsJS)
 	})
 	mux.HandleFunc("POST /api/ddns/accounts", a.ddnsAccountMutation)
 	mux.HandleFunc("PUT /api/ddns/accounts/{id}", a.ddnsAccountMutation)

@@ -4,9 +4,10 @@ StarPanel 是独立运行的 Go 家庭网络面板，支持 STUN 穿透、TCP／
 
 ## Windows 原生运行
 
-安装 Go 1.26 或更新版本，在 PowerShell 7 运行以下命令。设置一个至少 12 字符的独立密码，然后打开 [StarPanel](http://127.0.0.1:8789/) 登录。
+安装 Go 1.26 或更新版本，以及 Node.js 与 pnpm（构建管理界面），在 PowerShell 7 运行以下命令。设置一个至少 12 字符的独立密码，然后打开 [StarPanel](http://127.0.0.1:8789/) 登录。
 
 ```powershell
+cd web; pnpm install; pnpm build; cd ..   # 管理界面构建到 web/dist，随后嵌入二进制
 go build -trimpath -o StarPanel.exe .
 $env:STARPANEL_ADMIN_USER = 'admin'
 $env:STARPANEL_ADMIN_PASSWORD = Read-Host -MaskInput 'StarPanel 管理密码'
@@ -134,7 +135,7 @@ secrets:
 
 ## Web 规则管理
 
-登录后默认进入穿透规则页。最多可配置 64 条规则，每条可独立新增、编辑、启停、删除或立即检测。在列表中可直接切换规则的启用状态。规则保存到系统用户配置目录的 `starpanel/rules.json`，也可用 `-rules-file` 指定文件。
+登录后默认进入概览页，左侧菜单进入各功能页。最多可配置 64 条规则，每条可独立新增、编辑、启停、删除或立即检测。在列表中可直接切换规则的启用状态。规则保存到系统用户配置目录的 `starpanel/rules.json`，也可用 `-rules-file` 指定文件。
 
 | 配置 | 用法 |
 | --- | --- |
@@ -154,7 +155,7 @@ secrets:
 
 ### 管理 STUN 服务器
 
-在「STUN 穿透 › 设置」标签（`/traversal#settings`）分别管理 TCP 和 UDP 列表：每行一个 `host:port`，从上到下依次尝试。列表与内置默认列表相同（或留空）时跟随程序内置列表。「恢复默认」填回内置列表；「从在线列表导入」从 [always-online-stun](https://github.com/pradt2/always-online-stun) 取前 16 项填入文本框，确认后再保存。支持 TCP 的公共服务器很少，内置 TCP 列表都使用 80 端口。规则单独填写的服务器列表优先于全局设置，继承全局列表的规则会保留现有监听端口并重新探测。旧版本的手动/远程/自选配置会在升级后自动迁移为当时实际生效的列表。设置保存在规则文件旁的 `rules.json.stun.json`。
+在「STUN 穿透 › STUN 服务器」标签（`/traversal?tab=settings`）分别管理 TCP 和 UDP 列表：每行一个 `host:port`，从上到下依次尝试。列表与内置默认列表相同（或留空）时跟随程序内置列表。「恢复默认」填回内置列表；「从在线列表导入」从在线列表地址取前 16 项填入文本框，确认后再保存。在线列表地址默认是 [always-online-stun](https://github.com/pradt2/always-online-stun) 的文本列表，可改成镜像或自建地址（http/https 直链，每行一个 `host:port`，`#` 后为注释）；导入时使用输入框里的地址，可先试导入再保存。支持 TCP 的公共服务器很少，内置 TCP 列表都使用 80 端口。规则单独填写的服务器列表优先于全局设置，继承全局列表的规则会保留现有监听端口并重新探测。旧版本的手动/远程/自选配置会在升级后自动迁移为当时实际生效的列表。设置保存在规则文件旁的 `rules.json.stun.json`。
 
 ### 复用已通的 HTTP 配置
 
@@ -299,7 +300,10 @@ A/AAAA 记录保存 IP，由另一个稳定 HTTPS 地址的临时跳转携带端
 ```powershell
 go test ./...
 go vet ./...
+cd web; pnpm tsc -b; pnpm test
 ```
+
+管理界面在 `web/`（React + `@star/ui`），开发时先用 `go run . web -listen 127.0.0.1:18789` 启动后端，再在 `web/` 运行 `pnpm dev`，接口自动代理到后端。
 
 标准参考：[STUN](https://www.rfc-editor.org/rfc/rfc8489.html)、[NAT 行为探测](https://www.rfc-editor.org/rfc/rfc5780.html)、[UDP 打洞](https://www.rfc-editor.org/rfc/rfc5128.html)、[ICE](https://www.rfc-editor.org/rfc/rfc8445.html)。
 

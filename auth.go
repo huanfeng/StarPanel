@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"html/template"
 	"log"
 	"net"
 	"net/http"
@@ -37,10 +36,6 @@ const (
 	loginRateTotal          = 30
 )
 
-//go:embed login.html
-var loginHTML string
-
-var loginPage = template.Must(template.New("admin-access").Parse(loginHTML))
 var adminUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$`)
 
 type adminSession struct {
@@ -267,12 +262,8 @@ func (a *adminAuth) persistLocked() {
 func (a *adminAuth) wrap(next http.Handler) http.Handler {
 	protect := http.NewCrossOriginProtection()
 	return protect.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.URL.Path == "/favicon.ico" || r.URL.Path == "/console.css" || r.URL.Path == "/login.js") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if isSPAPath(r.URL.Path) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-			// 新版前端的静态文件不含任何数据，未登录也可加载（登录页本身就在其中）；数据接口仍需登录。
+		if isPublicAsset(r.URL.Path) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			// 前端的构建产物不含任何数据，未登录也可加载（登录页要用）；数据接口仍需登录。
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -282,7 +273,7 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 				adminMethodNotAllowed(w)
 				return
 			}
-			// 新版前端的登录页：下发登录 CSRF（同时写入 Cookie），提交时随表单带回 POST /login。
+			// 登录页：下发登录 CSRF（同时写入 Cookie），提交时随表单带回 POST /login。
 			csrf := rand.Text()
 			a.setCookie(w, "login", csrf, loginFormLifetime)
 			w.Header().Set("Cache-Control", "no-store")
@@ -296,7 +287,7 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 					http.Redirect(w, r, "/", http.StatusSeeOther)
 					return
 				}
-				a.showLogin(w, http.StatusOK, "")
+				next.ServeHTTP(w, r) // 前端的登录页
 			case http.MethodPost:
 				a.login(w, r)
 			default:
@@ -326,7 +317,7 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 		}
 		if r.URL.Path == "/account" {
 			// 旧地址：账号管理已并入设置页。
-			http.Redirect(w, r, "/settings#account", http.StatusSeeOther)
+			http.Redirect(w, r, "/settings?tab=account", http.StatusSeeOther)
 			return
 		}
 		if r.URL.Path == "/api/session" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
@@ -357,31 +348,14 @@ func wantsJSON(r *http.Request) bool {
 	return strings.Contains(r.Header.Get("Accept"), "application/json")
 }
 
-// loginFailed 回复登录失败：新版前端收到 JSON 错误（登录 CSRF Cookie 保持不变，可直接重试），
-// 旧表单页重新渲染并换发登录 CSRF。
+// loginFailed 回复登录失败：前端收到 JSON 错误（登录 CSRF Cookie 保持不变，可直接重试），
+// 其他客户端（直接提交表单）收到纯文本错误。
 func (a *adminAuth) loginFailed(w http.ResponseWriter, r *http.Request, status int, message string) {
 	if wantsJSON(r) {
 		writeRuleJSON(w, status, map[string]string{"error": message})
 		return
 	}
-	a.showLogin(w, status, message)
-}
-
-func (a *adminAuth) showLogin(w http.ResponseWriter, status int, message string) {
-	csrf := rand.Text()
-	a.setCookie(w, "login", csrf, loginFormLifetime)
-	renderAccessForm(w, status, csrf, message, false)
-}
-
-func renderAccessForm(w http.ResponseWriter, status int, csrf, message string, logout bool) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = loginPage.Execute(w, struct {
-		CSRF    string
-		Message string
-		Logout  bool
-	}{csrf, message, logout})
+	http.Error(w, message, status)
 }
 
 func (a *adminAuth) login(w http.ResponseWriter, r *http.Request) {
@@ -459,7 +433,8 @@ func (a *adminAuth) limitLogin(remoteAddr string) int {
 func (a *adminAuth) logout(w http.ResponseWriter, r *http.Request, id [32]byte, session adminSession) {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		renderAccessForm(w, http.StatusOK, session.csrf, "", true)
+		// 退出只接受带 CSRF 的 POST（前端设置页的「退出登录」）；直接打开地址回到首页。
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 	case http.MethodPost:
 		if !parseAdminForm(w, r) {
 			return
@@ -470,7 +445,7 @@ func (a *adminAuth) logout(w http.ResponseWriter, r *http.Request, id [32]byte, 
 				writeRuleJSON(w, http.StatusForbidden, map[string]string{"error": "操作页面已失效，请刷新后重试。"})
 				return
 			}
-			renderAccessForm(w, http.StatusForbidden, session.csrf, "操作页面已失效，请重新确认。", true)
+			http.Error(w, "操作页面已失效，请刷新后重试。", http.StatusForbidden)
 			return
 		}
 		if r.PostForm.Get("all") == "1" {

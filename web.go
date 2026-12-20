@@ -2,13 +2,11 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"html/template"
 	"log"
 	"net"
 	"net/http"
@@ -33,37 +31,8 @@ import (
 	"starpanel/internal/tcpmap"
 )
 
-//go:embed page.html
-var pageHTML string
-
-//go:embed status.js
-var statusJS string
-
-//go:embed ui.js
-var uiJS string
-
-//go:embed login.js
-var loginJS string
-
-//go:embed overview.html
-var overviewHTML string
-
-//go:embed overview.js
-var overviewJS string
-
-//go:embed console.css
-var consoleCSS string
-
 //go:embed favicon.ico
 var favicon []byte
-
-var page = template.Must(template.New("home").Funcs(template.FuncMap{
-	"time":        func(t time.Time) string { return t.Local().Format("2006-01-02 15:04:05 MST") },
-	"stunSummary": summarizeSTUN,
-	"observedIPs": distinctObservedIPs,
-	"region":      endpointRegion,
-	"upper":       strings.ToUpper,
-}).Parse(withSidebar(pageHTML, diagnosticsPath)))
 
 type stunSummary struct {
 	Responded int
@@ -133,10 +102,9 @@ type webStatus struct {
 }
 
 const (
-	probeJob        = "网络检测"
-	tcpProbeJob     = "TCP 网络检测"
-	punchJob        = "双方 UDP 直连测试"
-	diagnosticsPath = "/diagnostics"
+	probeJob    = "网络检测"
+	tcpProbeJob = "TCP 网络检测"
+	punchJob    = "双方 UDP 直连测试"
 )
 
 type webApp struct {
@@ -430,36 +398,9 @@ func runWeb(ctx context.Context, args []string) error {
 
 func (a *webApp) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+diagnosticsPath, a.diagnostics)
-	spa := spaHandler()
-	mux.Handle("GET "+spaPrefix, spa)
-	mux.Handle("GET "+strings.TrimSuffix(spaPrefix, "/"), spa)
-	pageRoutes(mux)
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(overviewHTML))
-	})
-	mux.HandleFunc("GET /overview.js", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write([]byte(overviewJS))
-	})
+	// 新版前端（web/dist）兜底所有页面路径；具体的接口路由优先匹配。
+	mux.Handle("GET /", spaHandler())
 	a.overviewRoutes(mux)
-	mux.HandleFunc("GET /login.js", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write([]byte(loginJS))
-	})
-	mux.HandleFunc("GET /ui.js", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write([]byte(uiJS))
-	})
-	mux.HandleFunc("GET /status.js", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write([]byte(statusJS))
-	})
-	mux.HandleFunc("GET /console.css", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		_, _ = w.Write([]byte(consoleCSS))
-	})
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/vnd.microsoft.icon")
 		_, _ = w.Write(favicon)
@@ -471,7 +412,6 @@ func (a *webApp) routes() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(snapshot)
 	})
-	mux.HandleFunc("POST /action", a.action)
 	a.diagnosticAPIRoutes(mux)
 	if a.features != nil {
 		a.featureRoutes(mux)
@@ -514,76 +454,6 @@ func (a *webApp) routes() http.Handler {
 		}
 		browser.ServeHTTP(w, r)
 	})
-}
-
-func (a *webApp) diagnostics(w http.ResponseWriter, r *http.Request) {
-	tcp, udp := a.diagnosticChoices()
-	a.mu.Lock()
-	tcp.Busy, udp.Busy = a.state.Busy, a.state.Busy
-	view := struct {
-		webStatus
-		CSRF, Code                  string
-		Rendezvous, Verify, Webhook bool
-		Conflict                    bool
-		TCPEnabled                  bool
-		TCPPicks, UDPPicks          diagnosticChoices
-		RegionVersion               string
-	}{
-		webStatus: a.state, CSRF: a.csrf, Code: a.code,
-		Rendezvous: a.cfg.rendezvous != "", Verify: a.cfg.verifyURL != "", Webhook: a.cfg.webhook != "",
-		Conflict:   r.URL.RawQuery == "busy=1",
-		TCPEnabled: a.cfg.tcp.Listen != "",
-		TCPPicks:   tcp, UDPPicks: udp, RegionVersion: diagnosticRegionVersion,
-	}
-	a.mu.Unlock()
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := page.Execute(w, view); err != nil {
-		log.Printf("Render web status: %v", err)
-	}
-}
-
-func (a *webApp) action(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(a.csrf)) != 1 {
-		http.Error(w, "invalid CSRF token", http.StatusForbidden)
-		return
-	}
-	switch r.PostForm.Get("action") {
-	case "probe", "probe-tcp", "probe-config":
-		if !a.startDiagnostic(w, r) {
-			return
-		}
-	case "code":
-		code, err := punch.NewPairCode()
-		if err != nil {
-			http.Error(w, "could not generate a pair code", http.StatusInternalServerError)
-			return
-		}
-		a.mu.Lock()
-		a.code = code
-		a.mu.Unlock()
-	case "punch":
-		if a.cfg.rendezvous == "" {
-			http.Error(w, "rendezvous is not configured", http.StatusBadRequest)
-			return
-		}
-		cfg := punch.Config{
-			Server: a.cfg.rendezvous, AccessKey: a.cfg.accessKey,
-			Role: r.PostForm.Get("role"), PairCode: r.PostForm.Get("code"),
-		}
-		if a.start(punchJob, func() { a.testPunch(cfg) }) != "" {
-			http.Redirect(w, r, diagnosticsPath+"?busy=1", http.StatusSeeOther)
-			return
-		}
-	default:
-		http.Error(w, "unknown action", http.StatusBadRequest)
-		return
-	}
-	http.Redirect(w, r, diagnosticsPath, http.StatusSeeOther)
 }
 
 // start returns the current job's label if the UDP socket is already in use.

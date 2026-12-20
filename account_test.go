@@ -17,7 +17,7 @@ func (h *loginHarness) loginAs(user, password string) (int, *http.Cookie) {
 	h.auth.mu.Lock()
 	h.auth.rateEnds = time.Time{}
 	h.auth.mu.Unlock()
-	page := h.do(http.MethodGet, "/login", nil, nil)
+	page := h.do(http.MethodGet, "/api/login", nil, nil)
 	login := page.Result().Cookies()[0]
 	response := h.do(http.MethodPost, "/login", url.Values{"username": {user}, "password": {password}, "csrf": {login.Value}, "remember": {"1"}}, login)
 	if response.Code != http.StatusSeeOther {
@@ -164,7 +164,7 @@ func TestAccountAPIRequiresLoginAndCSRF(t *testing.T) {
 		t.Fatalf("forged csrf must be rejected, got %d", w.Code)
 	}
 	// 旧地址跳到设置页的账号标签。
-	if got := h.do(http.MethodGet, "/account", nil, cookie); got.Code != http.StatusSeeOther || got.Header().Get("Location") != "/settings#account" {
+	if got := h.do(http.MethodGet, "/account", nil, cookie); got.Code != http.StatusSeeOther || got.Header().Get("Location") != "/settings?tab=account" {
 		t.Fatalf("legacy /account: %d %s", got.Code, got.Header().Get("Location"))
 	}
 }

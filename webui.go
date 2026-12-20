@@ -8,46 +8,56 @@ import (
 	"strings"
 )
 
-// 新版前端（web/，基于 @star/ui 的 React 单页应用）构建到 web/dist 后嵌入二进制。
-// 迁移期间挂在 spaPrefix 下，与旧页面并存；全部页面迁移完成后改为根路径。
+// 前端（web/，基于 @star/ui 的 React 单页应用）构建到 web/dist 后嵌入二进制，挂在根路径。
 //
 //go:embed all:web/dist
 var webDist embed.FS
 
-const spaPrefix = "/next/"
-
-func isSPAPath(p string) bool {
-	return p == strings.TrimSuffix(spaPrefix, "/") || strings.HasPrefix(p, spaPrefix)
-}
-
-// spaHandler 提供构建产物：带哈希的 assets/ 长期缓存；其他路径（前端路由）一律返回 index.html。
-func spaHandler() http.Handler {
+var spaDist = func() fs.FS {
 	dist, err := fs.Sub(webDist, "web/dist")
 	if err != nil {
 		panic(err)
 	}
-	index, _ := fs.ReadFile(dist, "index.html")
-	files := http.FileServerFS(dist)
+	return dist
+}()
+
+// spaFile 返回请求路径对应的构建产物文件名（不含前导 /）；不是现成文件（前端路由）时返回空串。
+func spaFile(p string) string {
+	name := strings.TrimPrefix(path.Clean("/"+p), "/")
+	if name == "" || name == "index.html" {
+		return ""
+	}
+	if info, err := fs.Stat(spaDist, name); err == nil && !info.IsDir() {
+		return name
+	}
+	return ""
+}
+
+// isPublicAsset 表示未登录也可以读取的路径：构建产物（脚本、样式、图标）不含任何数据，登录页本身也要用到。
+func isPublicAsset(p string) bool {
+	return p == "/favicon.ico" || spaFile(p) != ""
+}
+
+// spaHandler 提供构建产物：带哈希的 assets/ 长期缓存；其他路径（前端路由）一律返回 index.html。
+func spaHandler() http.Handler {
+	index, _ := fs.ReadFile(spaDist, "index.html")
+	files := http.FileServerFS(spaDist)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == strings.TrimSuffix(spaPrefix, "/") {
-			http.Redirect(w, r, spaPrefix, http.StatusMovedPermanently)
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			writeRuleJSON(w, http.StatusNotFound, map[string]string{"error": "接口不存在"})
 			return
 		}
-		name := strings.TrimPrefix(path.Clean(r.URL.Path), strings.TrimSuffix(spaPrefix, "/"))
-		name = strings.TrimPrefix(name, "/")
-		if name != "" && name != "index.html" {
-			if info, err := fs.Stat(dist, name); err == nil && !info.IsDir() {
-				if strings.HasPrefix(name, "assets/") {
-					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-				}
-				r2 := r.Clone(r.Context())
-				r2.URL.Path = "/" + name
-				files.ServeHTTP(w, r2)
-				return
+		if name := spaFile(r.URL.Path); name != "" {
+			if strings.HasPrefix(name, "assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			}
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = "/" + name
+			files.ServeHTTP(w, r2)
+			return
 		}
 		if len(index) == 0 {
-			http.Error(w, "新版前端尚未构建：cd web && pnpm install && pnpm build", http.StatusNotFound)
+			http.Error(w, "前端尚未构建：cd web && pnpm install && pnpm build", http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

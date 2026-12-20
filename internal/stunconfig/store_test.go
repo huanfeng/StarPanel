@@ -79,14 +79,14 @@ func TestFetchReturnsLeadingEntriesWithoutSaving(t *testing.T) {
 		}
 		return textResponse(body.String()), nil
 	})
-	tcp, err := store.Fetch(t.Context(), "tcp")
+	tcp, err := store.Fetch(t.Context(), "tcp", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(tcp) != importServers || tcp[0] != "stun1.example.org:3478" {
 		t.Fatalf("fetched %v", tcp)
 	}
-	if _, err := store.Fetch(t.Context(), "udp"); err != nil {
+	if _, err := store.Fetch(t.Context(), "udp", ""); err != nil {
 		t.Fatal(err)
 	}
 	assertServers(t, requested, DefaultTCPFeedURL, DefaultUDPFeedURL)
@@ -94,8 +94,56 @@ func TestFetchReturnsLeadingEntriesWithoutSaving(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("fetch wrote settings: %v", err)
 	}
-	if _, err := store.Fetch(t.Context(), "sctp"); !errors.Is(err, ErrProtocol) {
+	if _, err := store.Fetch(t.Context(), "sctp", ""); !errors.Is(err, ErrProtocol) {
 		t.Fatalf("fetch invalid protocol: %v", err)
+	}
+}
+
+func TestFeedURLIsConfigurableAndCanBeTriedBeforeSaving(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stun.json")
+	store, err := Open(path, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requested []string
+	store.transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		requested = append(requested, req.URL.String())
+		return textResponse("stun.example.org:3478\n"), nil
+	})
+	const mirror = "https://mirror.example.com/valid_hosts_tcp.txt"
+	// 未保存的地址可以先试用
+	if _, err := store.Fetch(t.Context(), "tcp", " "+mirror+" "); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"ftp://example.com/list.txt", "mirror.example.com/list.txt", "https://"} {
+		if _, err := store.Fetch(t.Context(), "tcp", bad); !errors.Is(err, ErrFeedURL) {
+			t.Fatalf("fetch accepted %q: %v", bad, err)
+		}
+		if _, err := store.Set(Config{TCPFeedURL: bad}); !errors.Is(err, ErrFeedURL) {
+			t.Fatalf("set accepted %q: %v", bad, err)
+		}
+	}
+	// 保存后成为默认来源；与内置地址相同则存为空串，继续跟随内置默认值
+	snapshot, err := store.Set(Config{TCPFeedURL: mirror, UDPFeedURL: DefaultUDPFeedURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.TCPFeedURL != mirror || snapshot.UDPFeedURL != "" || snapshot.DefaultUDPFeedURL != DefaultUDPFeedURL {
+		t.Fatalf("unexpected snapshot: %+v", snapshot)
+	}
+	if _, err := store.Fetch(t.Context(), "tcp", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Fetch(t.Context(), "udp", ""); err != nil {
+		t.Fatal(err)
+	}
+	assertServers(t, requested, mirror, mirror, DefaultUDPFeedURL)
+	reopened, err := Open(path, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Snapshot().TCPFeedURL; got != mirror {
+		t.Fatalf("feed URL not persisted: %q", got)
 	}
 }
 
@@ -109,7 +157,7 @@ func TestLegacySettingsMigrateToEffectiveList(t *testing.T) {
 	}{
 		{"active selection wins", `{"version":1,"tcp_manual":"a.example.org:3478\nb.example.org:3478","udp_manual":"","tcp_active":["b.example.org:3478"],"udp_active":null,"tcp_feed_url":"","udp_feed_url":"","tcp_feed":{"url":"","servers":[]},"udp_feed":{"url":"","servers":[]},"tcp_diagnostic":null,"udp_diagnostic":["d.example.org:3478"]}`,
 			[]string{"b.example.org:3478"}, []string{"default-udp.example.org:3478"}},
-		{"manual then feed", `{"version":1,"tcp_manual":"m.example.org:3478","udp_manual":"","tcp_active":null,"udp_active":null,"tcp_feed_url":"","udp_feed_url":"","tcp_feed":{"url":"","servers":[]},"udp_feed":{"url":"https://example.org/x","servers":["f1.example.org:3478","f2.example.org:3478"]},"tcp_diagnostic":null,"udp_diagnostic":null}`,
+		{"manual then feed", `{"version":1,"tcp_manual":"m.example.org:3478","udp_manual":"","tcp_active":null,"udp_active":null,"tcp_feed_url":"https://mirror.example.com/tcp.txt","udp_feed_url":"","tcp_feed":{"url":"","servers":[]},"udp_feed":{"url":"https://example.org/x","servers":["f1.example.org:3478","f2.example.org:3478"]},"tcp_diagnostic":null,"udp_diagnostic":null}`,
 			[]string{"m.example.org:3478"}, []string{"f1.example.org:3478", "f2.example.org:3478"}},
 		{"builtin stays default", `{"version":1,"tcp_manual":"","udp_manual":"","tcp_active":["default-tcp.example.org:3478"],"udp_active":null,"tcp_feed_url":"","udp_feed_url":"","tcp_feed":{"url":"","servers":[]},"udp_feed":{"url":"","servers":[]},"tcp_diagnostic":null,"udp_diagnostic":null}`,
 			[]string{"default-tcp.example.org:3478"}, []string{"default-udp.example.org:3478"}},
@@ -128,6 +176,9 @@ func TestLegacySettingsMigrateToEffectiveList(t *testing.T) {
 		data, _ := os.ReadFile(path)
 		if !strings.Contains(string(data), `"version": 2`) {
 			t.Fatalf("%s: not rewritten as version 2: %s", tc.name, data)
+		}
+		if i == 1 && (store.Snapshot().TCPFeedURL != "https://mirror.example.com/tcp.txt" || store.Snapshot().UDPFeedURL != "https://example.org/x") {
+			t.Fatalf("legacy feed URLs lost: %+v", store.Snapshot().Config)
 		}
 		if i == 2 && store.Snapshot().TCPServers != nil {
 			t.Fatalf("builtin list should migrate to empty, got %v", store.Snapshot().TCPServers)

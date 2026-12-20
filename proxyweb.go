@@ -1,29 +1,13 @@
 package main
 
 import (
-	_ "embed"
 	"errors"
-	"io"
 	"net/http"
 
 	"starpanel/internal/proxy"
 )
 
-//go:embed proxy.html
-var proxyHTML string
-
-//go:embed proxy.js
-var proxyJS string
-
 func (a *webApp) proxyRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /proxy", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, proxyHTML)
-	})
-	mux.HandleFunc("GET /proxy.js", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = io.WriteString(w, proxyJS)
-	})
 	mux.HandleFunc("GET /api/proxy", func(w http.ResponseWriter, _ *http.Request) {
 		m := a.proxyM()
 		if m == nil {
