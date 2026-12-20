@@ -139,6 +139,7 @@ export function LogView({
   const [level, setLevel] = useState('all')
   const [kind, setKind] = useState('all')
   const [query, setQuery] = useState('')
+  const hasKinds = Object.keys(kinds).length > 0
   const all = useMemo(() => events ?? [], [events])
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -157,24 +158,26 @@ export function LogView({
           : `显示 ${shown.length} / ${all.length} 条 · 最新在前`
   return (
     <div className={cn('grid gap-3', className)}>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-[8rem_9rem_minmax(0,1fr)_auto]">
+      <div className={cn('grid grid-cols-2 gap-2', hasKinds ? 'sm:grid-cols-[8rem_9rem_minmax(0,1fr)_auto]' : 'sm:grid-cols-[8rem_minmax(0,1fr)_auto]')}>
         <Select
           value={level}
           onValueChange={setLevel}
           options={[{ value: 'all', label: '全部级别' }, ...Object.entries(LEVELS).map(([value, [label]]) => ({ value, label }))]}
         />
-        <Select
-          value={kind}
-          onValueChange={setKind}
-          options={[{ value: 'all', label: '全部事件' }, ...Object.entries(kinds).map(([value, label]) => ({ value, label }))]}
-        />
+        {hasKinds && (
+          <Select
+            value={kind}
+            onValueChange={setKind}
+            options={[{ value: 'all', label: '全部事件' }, ...Object.entries(kinds).map(([value, label]) => ({ value, label }))]}
+          />
+        )}
         <Input
           type="search"
           aria-label="搜索日志"
           placeholder="搜索日志,例如超时"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          className="col-span-2 sm:col-span-1"
+          className={cn(hasKinds ? 'col-span-2 sm:col-span-1' : '')}
         />
         {onReload && (
           <Button variant="secondary" onClick={onReload} loading={reloading} className="col-span-2 sm:col-span-1">
