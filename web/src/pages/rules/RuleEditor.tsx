@@ -400,8 +400,11 @@ export function RuleEditor({
                 )}
                 {mode === 'stun' && (
                   <>
-                    <Field label="公网验证服务">
-                      <Input {...text('verify_url')} type="url" placeholder="https://probe.example.com:9443/verify" />
+                    <Field
+                      label="公网验证服务"
+                      hint="从外网连一次映射地址,确认外部真能连进来。可用自建的 starpanel verify,或 Cloudflare Worker 版(只支持 TCP,见 deploy/verifier-worker)。"
+                    >
+                      <Input {...text('verify_url')} type="url" placeholder="https://starpanel-verifier.example.workers.dev/verify" />
                     </Field>
                     {v.publicHost && (
                       <Field label="公开 HTTPS 域名" hint="域名须与 TLS 证书一致。留空时验证 TCP 入站。">
@@ -526,7 +529,7 @@ export function RuleEditor({
                       trigger
                         ? '发现公网 IP 和端口便推送。请先确认映射在外网可访问。'
                         : v.tcp
-                          ? '检测 HTTPS 可访问且证书可信后推送。需要公网验证服务与公开域名。'
+                          ? '外网 TCP 握手成功后推送;填写公开 HTTPS 域名时改为检测 HTTPS 可访问且证书可信。需要公网验证服务。'
                           : '公网探针确认 UDP 可达后推送。需要配置公网验证服务。'
                     }
                   >

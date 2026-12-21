@@ -172,6 +172,17 @@ secrets:
 
 本页参数参考 [Lucky STUN 内网穿透](https://lucky666.cn/docs/modules/stun/)。
 
+## 公网验证服务
+
+STUN 服务器返回的地址只说明映射存在，不代表外部客户端能连进来。配置公网验证服务后，StarPanel 会请它从外网连一次映射地址，通过后才算「公网可达」，Webhook 可以设为验证通过后再发送。StarPanel 与验证服务共用环境变量 `NAT_TRAVERSE_KEY`（至少 32 字节）作为密钥，验证服务只探测请求者自己的公网 IP。
+
+| 部署方式 | 支持 | 说明 |
+|---|---|---|
+| Cloudflare Worker（推荐） | TCP | 免服务器、免证书、免维护。见 [deploy/verifier-worker](deploy/verifier-worker/README.md)。 |
+| `starpanel verify` | TCP、UDP、HTTPS | 在一台外网主机上运行，需要 TLS 证书，见后文「通过 TCP 映射访问本地 Web 服务」。 |
+
+在 STUN 规则「网络与验证」页填写「公网验证服务」地址。TCP 规则不填「公开 HTTPS 域名」时做 TCP 握手验证，填写时检测 HTTPS 可访问且证书可信（需要 `starpanel verify`）。
+
 ## 检测本机网络
 
 从[网络诊断](http://127.0.0.1:8789/diagnostics)分别检测 TCP 和 UDP。两种协议都可跟随默认列表，也可保存单独的诊断选点。用于诊断的选择与穿透规则及发布配置独立。用 `-stun` 或 `-tcp-stun` 可覆盖相应协议的默认诊断列表。默认走 IPv4，`-udp-network udp6` 启用诊断 IPv6 时需选用有 IPv6 地址的 STUN 服务器。UDP 默认每 30 秒探测，`-interval 0` 时可手动触发。TCP 按需触发。程序也提供本机只读的 `/api/status`。

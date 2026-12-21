@@ -278,11 +278,9 @@ func (r *Rule) normalizeWebhook() error {
 	}
 	switch r.WebhookTrigger {
 	case "verified":
+		// TCP 未填公开 HTTPS 域名时做纯 TCP 握手验证（Cloudflare Worker 版验证服务只支持这种）。
 		if r.VerifyURL == "" {
 			return errors.New("通过公网验证后发送 Webhook 需要配置公网探针")
-		}
-		if r.Protocol == "tcp" && r.PublicHost == "" {
-			return errors.New("通过公网验证后发送 TCP Webhook 需要填写公开 HTTPS 域名")
 		}
 	case "mapped":
 	default:

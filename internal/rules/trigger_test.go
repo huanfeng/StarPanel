@@ -13,6 +13,16 @@ func TestWebhookTriggerDefaultsFollowProbe(t *testing.T) {
 	if err := withProbe.normalizeWebhook(); err != nil || withProbe.WebhookTrigger != "verified" {
 		t.Fatalf("rule with probe should default to verified, got %q %v", withProbe.WebhookTrigger, err)
 	}
+	// TCP 不填公开 HTTPS 域名也能按公网验证发送（纯 TCP 握手验证）；默认事件 JSON 仍要求域名。
+	tcp := withProbe
+	tcp.Protocol, tcp.WebhookTrigger = "tcp", "verified"
+	if err := tcp.normalizeWebhook(); err != nil {
+		t.Fatalf("custom TCP webhook verified by handshake should be allowed: %v", err)
+	}
+	legacy := Rule{Mode: "stun", Protocol: "tcp", WebhookURL: "https://example.com/hook", VerifyURL: "https://probe.example.com/"}
+	if err := legacy.normalizeWebhook(); err == nil {
+		t.Fatal("default event JSON over TCP still needs a public HTTPS host")
+	}
 }
 
 func TestMaxConnectionsValidation(t *testing.T) {

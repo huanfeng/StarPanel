@@ -507,8 +507,12 @@ export function readWebhook(
   if (!parsed || parsed.hash) {
     throw new DraftError(method ? 'Webhook 地址须为有效的 HTTP 或 HTTPS URL。' : '默认事件 JSON 模式的 Webhook 地址须为 HTTPS URL。', 'webhook')
   }
-  if (requireVerification && trigger === 'verified' && (!ctx.verifyURL || (ctx.protocol === 'tcp' && !ctx.publicHost))) {
-    throw new DraftError('Webhook 触发条件为公网验证时,需要公网验证服务。TCP 规则还须填写公开 HTTPS 域名。', 'webhook')
+  // 自定义请求:TCP 未填公开域名时做纯 TCP 握手验证;默认事件 JSON 仍要求 HTTPS 域名
+  if (requireVerification && trigger === 'verified' && (!ctx.verifyURL || (!method && ctx.protocol === 'tcp' && !ctx.publicHost))) {
+    throw new DraftError(
+      method ? 'Webhook 触发条件为公网验证时,需要先配置公网验证服务。' : '默认事件 JSON 需要公网验证服务,TCP 规则还须填写公开 HTTPS 域名。',
+      'webhook',
+    )
   }
   out.webhook_url = url
   if (!method) {
