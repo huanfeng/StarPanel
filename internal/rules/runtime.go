@@ -66,7 +66,7 @@ func (m *Manager) run(ctx context.Context, e *entry) {
 			return
 		}
 		if err := active.stop(); err != nil {
-			log.Printf("Rule %s: remove firewall rule: %v", e.rule.ID, err)
+			log.Printf("Rule %s: remove firewall rule: %v", e.rule().ID, err)
 			m.record(ctx, e, "error", "lifecycle", "移除防火墙规则失败："+err.Error())
 		}
 		active = nil
@@ -76,7 +76,7 @@ func (m *Manager) run(ctx context.Context, e *entry) {
 	var previousNetwork string
 	var requested bool
 	for ctx.Err() == nil {
-		endpoint, network, err := m.listenEndpoint(e.rule)
+		endpoint, network, err := m.listenEndpoint(e.rule())
 		changed := endpoint != previous || network != previousNetwork
 		if err != nil || changed {
 			stop()
@@ -94,8 +94,8 @@ func (m *Manager) run(ctx context.Context, e *entry) {
 				m.runtimeError(ctx, e, network, err)
 			}
 		} else {
-			if e.rule.Mode == "stun" && len(e.rule.STUNServers) == 0 && m.opts.DefaultServers != nil {
-				active.SetServers(m.defaultServers(e.rule.Protocol))
+			if e.rule().Mode == "stun" && len(e.rule().STUNServers) == 0 && m.opts.DefaultServers != nil {
+				active.SetServers(m.defaultServers(e.rule().Protocol))
 			}
 			if requested {
 				active.Check()
@@ -320,7 +320,7 @@ func (p *publication) confirmed(update publish.Update) {
 }
 
 func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPort) (*running, error) {
-	rule := m.resolved(e.rule)
+	rule := m.resolved(e.rule())
 	ctx, cancel := context.WithCancel(parent)
 	r := &running{cancel: cancel, release: func() {}}
 	success := false
@@ -369,12 +369,19 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 			current.cancel()
 			current = nil
 		}
-		canVerify := m.observe(ctx, e, o)
-		if rule.Script != "" && publish.PublicEndpoint(o.mapped) && e.script.changed(o.mapped) {
-			mapped, local := o.mapped, o.local
-			r.jobs.Go(func() { m.runRuleScript(ctx, e, rule, mapped, local) })
+		if e.republish.Swap(false) && current != nil {
+			m.record(ctx, e, "info", "webhook", "Webhook 配置已更新，按新配置重新发送当前映射")
+			current.cancel()
+			current = nil
 		}
-		canPublishMapped := rule.WebhookTrigger == "mapped" && publish.PublicEndpoint(o.mapped)
+		canVerify := m.observe(ctx, e, o)
+		// 名称、脚本和 Webhook 可热更新，每次都读当前配置，不用启动时捕获的 rule。
+		live := m.resolved(e.rule())
+		if live.Script != "" && publish.PublicEndpoint(o.mapped) && e.script.changed(o.mapped) {
+			mapped, local := o.mapped, o.local
+			r.jobs.Go(func() { m.runRuleScript(ctx, e, live, mapped, local) })
+		}
+		canPublishMapped := live.WebhookTrigger == "mapped" && publish.PublicEndpoint(o.mapped)
 		if (!canVerify && !canPublishMapped) || ctx.Err() != nil {
 			return
 		}
@@ -386,7 +393,7 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 		if canPublishMapped && !job.mappedWebhookStarted {
 			job.mappedWebhookStarted = true
 			r.jobs.Go(func() {
-				update := publish.ObservedMapping(rule.Protocol, o.mapped, o.checked)
+				update := publish.ObservedMapping(live.Protocol, o.mapped, o.checked)
 				if m.deliverWebhook(job.ctx, e, update, nil) {
 					job.confirmed(update)
 				}
@@ -612,7 +619,7 @@ func (m *Manager) defaultServers(protocol string) []string {
 }
 
 func (m *Manager) observe(ctx context.Context, e *entry, o observation) bool {
-	rule := e.rule
+	rule := e.rule()
 	canVerify := rule.Mode == "stun" && rule.VerifyURL != "" && !rule.VerifyDisabled
 	var previous string
 	m.update(ctx, e, func(s *Status) {
@@ -681,7 +688,7 @@ func probeLabel(reason string) string {
 }
 
 func (m *Manager) verify(ctx context.Context, e *entry, job *publication, startDelivery func(func())) {
-	rule := m.resolved(e.rule)
+	rule := m.resolved(e.rule())
 	m.record(ctx, e, "info", "verification", "开始公网验证 "+job.endpoint.String())
 	verified, err := m.verifyEndpoint(ctx, rule, m.opts.VerifyKey, job.endpoint)
 	if err != nil {
@@ -731,7 +738,7 @@ func (m *Manager) deliverWebhook(ctx context.Context, e *entry, update publish.U
 	if ctx.Err() != nil {
 		return false
 	}
-	rule := m.resolved(e.rule)
+	rule := m.resolved(e.rule())
 	update.RuleID, update.RuleName = rule.ID, rule.Name
 	m.update(ctx, e, func(s *Status) { s.Webhook, s.WebhookState = "正在发送 Webhook", "sending" })
 	observe := func(attempt publish.WebhookAttempt) {
@@ -881,7 +888,7 @@ func (m *Manager) maybeRecheck(e *entry, job *publication, start func(func())) {
 			}
 			job.recheck.Unlock()
 		}()
-		rule := m.resolved(e.rule)
+		rule := m.resolved(e.rule())
 		webhook := rule.customWebhook()
 		if rule.WebhookMethod == "" || webhook.CheckURL == "" {
 			return

@@ -28,7 +28,7 @@ func TestRuleLogsSurviveRuleEditAndRestartAndStayBounded(t *testing.T) {
 	for i := range 2*maxRuleEvents + 11 {
 		manager.logs.append(view.Rule.ID, "info", "probe", fmt.Sprintf("sample %d", i))
 	}
-	rule.Name = "edited"
+	rule.Target = "127.0.0.1:5081" // 改转发目标会重建监听
 	if _, err := manager.Update(view.Rule.ID, rule); err != nil {
 		t.Fatal(err)
 	}

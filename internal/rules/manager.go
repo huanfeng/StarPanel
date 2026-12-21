@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"starpanel/internal/publish"
@@ -76,13 +78,19 @@ type Status struct {
 type entry struct {
 	// traffic 统计该规则自本次启动（或最近一次保存）以来的转发流量与连接数。
 	traffic *traffic.Counters
-	rule    Rule
-	status  Status
-	cancel  context.CancelFunc
-	done    chan struct{}
-	check   chan struct{}
-	script  scriptState
+	// cfg 是规则当前配置。只改 Webhook、名称、脚本等不影响监听和映射的字段时原地替换（热更新），
+	// 运行中的 goroutine 随时可能读取，所以用原子指针；读取一律经 rule()。
+	cfg    atomic.Pointer[Rule]
+	status Status
+	cancel context.CancelFunc
+	done   chan struct{}
+	check  chan struct{}
+	script scriptState
+	// republish 由热更新设置：下一次检测时放弃当前映射的投递进度，按新的 Webhook 配置重新发送。
+	republish atomic.Bool
 }
+
+func (e *entry) rule() Rule { return *e.cfg.Load() }
 
 type binding struct {
 	protocol string
@@ -147,7 +155,7 @@ func (m *Manager) List() []View {
 }
 
 func snapshot(e *entry) View {
-	rule := e.rule
+	rule := e.rule()
 	public := PublicRule{Rule: rule, WebhookBearerTokenSet: rule.WebhookBearerToken != nil}
 	if rule.WebhookHeaders != nil {
 		for name := range *rule.WebhookHeaders {
@@ -181,13 +189,13 @@ func (m *Manager) SetEnabled(id string, enabled bool) (View, error) {
 	m.ops.Lock()
 	defer m.ops.Unlock()
 	for _, e := range m.entries {
-		if e.rule.ID == id {
-			if e.rule.Enabled == enabled {
+		if e.rule().ID == id {
+			if e.rule().Enabled == enabled {
 				m.mu.Lock()
 				defer m.mu.Unlock()
 				return snapshot(e), nil
 			}
-			rule := e.rule
+			rule := e.rule()
 			rule.Enabled = enabled
 			return m.saveLocked(id, &rule, false)
 		}
@@ -208,8 +216,8 @@ func (m *Manager) saveLocked(id string, proposed *Rule, create bool) (View, erro
 	if proposed != nil {
 		if !create {
 			for _, e := range m.entries {
-				if e.rule.ID == id {
-					proposed.preserveWebhookSecrets(e.rule)
+				if e.rule().ID == id {
+					proposed.preserveWebhookSecrets(e.rule())
 					break
 				}
 			}
@@ -230,7 +238,7 @@ func (m *Manager) saveLocked(id string, proposed *Rule, create bool) (View, erro
 	index := -1
 	desired := make([]Rule, 0, len(m.entries)+1)
 	for i, existing := range m.entries {
-		if existing.rule.ID == id {
+		if existing.rule().ID == id {
 			if create {
 				return View{}, errors.New("规则 ID 已存在，请重试")
 			}
@@ -240,10 +248,10 @@ func (m *Manager) saveLocked(id string, proposed *Rule, create bool) (View, erro
 			}
 			continue
 		}
-		if proposed != nil && proposed.Enabled && existing.rule.Enabled && rulesConflict(*proposed, existing.rule) {
-			return View{}, fmt.Errorf("规则 %q 已使用此监听端口", existing.rule.Name)
+		if proposed != nil && proposed.Enabled && existing.rule().Enabled && rulesConflict(*proposed, existing.rule()) {
+			return View{}, fmt.Errorf("规则 %q 已使用此监听端口", existing.rule().Name)
 		}
-		desired = append(desired, existing.rule)
+		desired = append(desired, existing.rule())
 	}
 	if create {
 		if len(m.entries) == maxRules {
@@ -256,6 +264,14 @@ func (m *Manager) saveLocked(id string, proposed *Rule, create bool) (View, erro
 	if err := writeRules(m.opts.Path, desired); err != nil {
 		return View{}, fmt.Errorf("保存规则失败: %w", err)
 	}
+	if index >= 0 && proposed != nil {
+		if old := m.entries[index]; hotSwappable(old.rule(), *proposed) {
+			m.applyHot(old, *proposed)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return snapshot(old), nil
+		}
+	}
 	if index >= 0 {
 		old := m.entries[index]
 		old.cancel()
@@ -267,7 +283,7 @@ func (m *Manager) saveLocked(id string, proposed *Rule, create bool) (View, erro
 		if create {
 			m.logs.add(id)
 			event = "规则已创建"
-		} else if m.entries[index].rule.Enabled != proposed.Enabled {
+		} else if m.entries[index].rule().Enabled != proposed.Enabled {
 			event = "规则已停用"
 			if proposed.Enabled {
 				event = "规则已启用"
@@ -294,6 +310,43 @@ func (m *Manager) saveLocked(id string, proposed *Rule, create bool) (View, erro
 	return View{}, nil
 }
 
+// runtimeShape 去掉不影响监听、映射和转发的字段（名称、脚本、Webhook）。
+// 两份配置的 runtimeShape 相同时，保存只需原地替换配置，不必重建监听：
+// 重建会换一个本地端口，STUN 映射随之改变，外部要等新地址送达才能恢复访问。
+func runtimeShape(r Rule) Rule {
+	r.Name, r.Script, r.WebhookGlobal = "", "", false
+	GlobalWebhook{}.applyTo(&r)
+	return r
+}
+
+func hotSwappable(before, after Rule) bool {
+	return reflect.DeepEqual(runtimeShape(before), runtimeShape(after))
+}
+
+// applyHot 原地替换规则配置。Webhook（含名称，它是模板变量）有变化时按新配置重新发送当前映射；
+// 脚本有变化时对当前映射执行一次新脚本。两者都通过一次按需检测触发，不会重建监听。
+func (m *Manager) applyHot(e *entry, next Rule) {
+	before := e.rule()
+	e.cfg.Store(&next)
+	m.logs.append(next.ID, "info", "lifecycle", "规则配置已更新（只涉及名称、Webhook 或脚本，监听与映射保持不变）")
+	if !next.Enabled {
+		return
+	}
+	webhookChanged := before.Name != next.Name || before.WebhookGlobal != next.WebhookGlobal || !reflect.DeepEqual(globalFromRule(before), globalFromRule(next))
+	if webhookChanged {
+		e.republish.Store(true)
+	}
+	if before.Script != next.Script {
+		e.script.reset()
+	}
+	if webhookChanged || before.Script != next.Script {
+		select {
+		case e.check <- struct{}{}:
+		default:
+		}
+	}
+}
+
 func rulesConflict(a, b Rule) bool {
 	x := netip.MustParseAddrPort(a.Listen)
 	y := netip.MustParseAddrPort(b.Listen)
@@ -308,8 +361,8 @@ func (m *Manager) Check(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, e := range m.entries {
-		if e.rule.ID == id {
-			if !e.rule.Enabled {
+		if e.rule().ID == id {
+			if !e.rule().Enabled {
 				return errors.New("请先启用规则")
 			}
 			select {
@@ -327,7 +380,7 @@ func (m *Manager) RefreshDefaultServers(protocol string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, e := range m.entries {
-		rule := e.rule
+		rule := e.rule()
 		if rule.Enabled && rule.Mode == "stun" && rule.Protocol == protocol && len(rule.STUNServers) == 0 {
 			select {
 			case e.check <- struct{}{}:
@@ -339,7 +392,8 @@ func (m *Manager) RefreshDefaultServers(protocol string) {
 
 func (m *Manager) start(rule Rule) *entry {
 	ctx, cancel := context.WithCancel(m.ctx)
-	e := &entry{rule: rule, cancel: cancel, done: make(chan struct{}), check: make(chan struct{}, 1), traffic: new(traffic.Counters)}
+	e := &entry{cancel: cancel, done: make(chan struct{}), check: make(chan struct{}, 1), traffic: new(traffic.Counters)}
+	e.cfg.Store(&rule)
 	e.status = Status{Phase: "disabled", UpdatedAt: time.Now().UTC()}
 	if rule.Enabled {
 		e.status.Phase = "starting"

@@ -100,7 +100,7 @@ func (r Rule) checkGlobalUse(global GlobalWebhook) error {
 	return r.normalizeWebhook()
 }
 
-// SetGlobalWebhook 校验并保存全局 Webhook，并重启正在使用它的规则，使触发条件等变更立即生效。
+// SetGlobalWebhook 校验并保存全局 Webhook，使用它的规则按新配置重新发送当前映射（不重启）。
 // 请求中未提供的令牌和请求头沿用已保存的值；URL 为空表示清除全局 Webhook。
 func (m *Manager) SetGlobalWebhook(next GlobalWebhook) (GlobalWebhookView, error) {
 	m.ops.Lock()
@@ -139,17 +139,22 @@ func (m *Manager) SetGlobalWebhook(next GlobalWebhook) (GlobalWebhookView, error
 	m.mu.Lock()
 	m.global = next
 	m.mu.Unlock()
-	for i, e := range m.entries {
-		if !e.rule.WebhookGlobal {
+	// 规则在运行时读取全局模板（resolved），不需要重启：只让使用它的规则按新配置重新发送当前映射，
+	// 避免重建监听导致映射改变。
+	for _, e := range m.entries {
+		rule := e.rule()
+		if !rule.WebhookGlobal {
 			continue
 		}
-		e.cancel()
-		<-e.done
-		restarted := m.start(e.rule)
-		m.mu.Lock()
-		m.entries[i] = restarted
-		m.mu.Unlock()
-		m.logs.append(e.rule.ID, "info", "lifecycle", "全局 Webhook 已更新，规则已重新启动")
+		m.logs.append(rule.ID, "info", "lifecycle", "全局 Webhook 已更新，将按新配置重新发送（监听与映射保持不变）")
+		if !rule.Enabled {
+			continue
+		}
+		e.republish.Store(true)
+		select {
+		case e.check <- struct{}{}:
+		default:
+		}
 	}
 	return globalView(next), nil
 }

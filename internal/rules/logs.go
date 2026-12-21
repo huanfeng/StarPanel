@@ -198,6 +198,6 @@ func (m *Manager) Logs(id string) ([]Event, error) {
 
 func (m *Manager) record(ctx context.Context, e *entry, level, kind, message string) {
 	if ctx.Err() == nil {
-		m.logs.append(e.rule.ID, level, kind, message)
+		m.logs.append(e.rule().ID, level, kind, message)
 	}
 }

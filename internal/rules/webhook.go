@@ -24,7 +24,7 @@ func (m *Manager) TestWebhook(ctx context.Context, id string, draft Rule, endpoi
 		m.mu.Lock()
 		var existing *entry
 		for _, e := range m.entries {
-			if e.rule.ID == id {
+			if e.rule().ID == id {
 				existing = e
 				break
 			}
@@ -33,15 +33,15 @@ func (m *Manager) TestWebhook(ctx context.Context, id string, draft Rule, endpoi
 			m.mu.Unlock()
 			return attempt, ErrNotFound
 		}
-		draft.preserveWebhookSecrets(existing.rule)
+		draft.preserveWebhookSecrets(existing.rule())
 		if !endpoint.IsValid() {
 			endpoint, _ = netip.ParseAddrPort(existing.status.Mapped)
 		}
 		if draft.Name == "" {
-			draft.Name = existing.rule.Name
+			draft.Name = existing.rule().Name
 		}
 		if draft.Protocol == "" {
-			draft.Protocol = existing.rule.Protocol
+			draft.Protocol = existing.rule().Protocol
 		}
 		m.mu.Unlock()
 	}

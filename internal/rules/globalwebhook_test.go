@@ -89,7 +89,7 @@ func TestGlobalWebhookSharedByRulesAndCredentialsVisible(t *testing.T) {
 	}
 }
 
-func TestGlobalWebhookUpdateKeepsSecretsAndRestartsUsers(t *testing.T) {
+func TestGlobalWebhookUpdateKeepsSecretsAndRepublishesUsers(t *testing.T) {
 	var current atomic.Value
 	current.Store(netip.MustParseAddrPort("198.51.100.10:32001"))
 	server := mockMappingServer(t, &current)
@@ -122,7 +122,7 @@ func TestGlobalWebhookUpdateKeepsSecretsAndRestartsUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if w := take(t, deliveries); w.Method != "PUT" || w.BearerToken != token {
-		t.Fatalf("restarted rule used %+v", w)
+		t.Fatalf("republished rule used %+v", w)
 	}
 	// 换 URL 时不应继承旧令牌。
 	if _, err := manager.SetGlobalWebhook(GlobalWebhook{WebhookURL: "https://other.example.com/", WebhookMethod: "POST", WebhookTrigger: "mapped"}); err != nil {
