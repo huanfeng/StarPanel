@@ -100,3 +100,20 @@ export function formatRate(bytesPerSecond: number): string {
   }
   return `${u === 0 ? Math.round(v) : v.toFixed(v < 10 ? 2 : 1)} ${units[u]}`
 }
+
+/**
+ * 按区间最大值选一个单位,把字节数换算成该单位下的数值,供图表画出整数刻度、短标签
+ * (图表纵轴标签区很窄,"23.8 MB" 这类长标签会被截掉)。
+ */
+export function scaleBytes(values: number[], units: string[]): { values: number[]; unit: string; format: (n: number) => string } {
+  const peak = Math.max(0, ...values)
+  let u = 0
+  while (peak >= 1024 ** (u + 1) && u < units.length - 1) u++
+  const div = 1024 ** u
+  const unit = units[u]
+  return {
+    values: values.map((v) => v / div),
+    unit,
+    format: (n) => `${n >= 10 || Number.isInteger(n) ? Math.round(n) : n.toFixed(1)} ${unit}`,
+  }
+}

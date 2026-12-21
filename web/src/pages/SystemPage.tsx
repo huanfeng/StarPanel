@@ -6,7 +6,7 @@ import { DetailList } from '../components/common'
 import { api } from '../lib/api'
 import { formatUptime } from '../lib/format'
 import { formatBytes } from '../lib/rules'
-import { formatPercent, formatRate, lastMinutes, mergeSamples, rangeStats, sampleLabel, type Sample, type SystemSnapshot } from '../lib/system'
+import { formatPercent, formatRate, lastMinutes, mergeSamples, rangeStats, sampleLabel, scaleBytes, type Sample, type SystemSnapshot } from '../lib/system'
 
 const HISTORY_LIMIT = 720
 const RANGES = [
@@ -51,7 +51,7 @@ function Stat({ label, value, sub, hint, tone }: { label: string; value: string;
 
 function ChartCard({ title, desc, children }: { title: string; desc: string; children: ReactNode }) {
   return (
-    <Card className="grid min-w-0 gap-2 p-4">
+    <Card className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-2 p-4">
       <div>
         <h2 className="text-sm font-semibold">{title}</h2>
         <p className="text-xs text-muted">{desc}</p>
@@ -73,6 +73,14 @@ export default function SystemPage() {
   const conns = rangeStats(shown, (s) => s.connections)
   const cores = data ? data.host.cgroup_cpus || data.host.cpus : 0
   const memLimit = data?.host.cgroup_mem_limit || data?.host.mem_total
+  // 内存与吞吐的两条线共用一个单位(按两者中的最大值选)
+  const memRaw = [shown.map((s) => s.rss ?? s.go_memory), shown.map((s) => s.heap)]
+  const mem = scaleBytes(memRaw.flat(), ['B', 'KB', 'MB', 'GB'])
+  const rateRaw = [shown.map((s) => s.in_rate), shown.map((s) => s.out_rate)]
+  const rate = scaleBytes(rateRaw.flat(), ['B/s', 'KB/s', 'MB/s', 'GB/s'])
+  const split = (all: number[]) => [all.slice(0, shown.length), all.slice(shown.length)]
+  const [memMain, memHeap] = split(mem.values)
+  const [rateIn, rateOut] = split(rate.values)
   const fdRatio = data?.process.fds && data.process.fd_limit ? data.process.fds / data.process.fd_limit : 0
 
   return (
@@ -168,10 +176,10 @@ export default function SystemPage() {
                 <LineChart
                   labels={labels}
                   series={[
-                    { key: 'rss', label: shown[0].rss ? '常驻内存' : 'Go 运行时', color: 'var(--accent)', values: shown.map((s) => s.rss ?? s.go_memory) },
-                    { key: 'heap', label: 'Go 堆', color: 'var(--text-muted)', values: shown.map((s) => s.heap) },
+                    { key: 'rss', label: shown[0].rss ? '常驻内存' : 'Go 运行时', color: 'var(--accent)', values: memMain },
+                    { key: 'heap', label: 'Go 堆', color: 'var(--text-muted)', values: memHeap },
                   ]}
-                  format={formatBytes}
+                  format={mem.format}
                 />
               </ChartCard>
               <ChartCard title="转发连接" desc="所有穿透与转发规则的当前连接数">
@@ -185,10 +193,10 @@ export default function SystemPage() {
                 <LineChart
                   labels={labels}
                   series={[
-                    { key: 'in', label: '收(公网 → 目标)', color: 'var(--accent)', values: shown.map((s) => s.in_rate) },
-                    { key: 'out', label: '发(目标 → 公网)', color: 'var(--text-muted)', values: shown.map((s) => s.out_rate) },
+                    { key: 'in', label: '收(公网 → 目标)', color: 'var(--accent)', values: rateIn },
+                    { key: 'out', label: '发(目标 → 公网)', color: 'var(--text-muted)', values: rateOut },
                   ]}
-                  format={formatRate}
+                  format={rate.format}
                 />
               </ChartCard>
             </div>

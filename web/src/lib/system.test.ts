@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatPercent, formatRate, lastMinutes, mergeSamples, rangeStats, sampleLabel, type Sample } from './system'
+import { formatPercent, formatRate, lastMinutes, mergeSamples, rangeStats, sampleLabel, scaleBytes, type Sample } from './system'
 
 const s = (sec: number, cpu = 0): Sample => ({
   at: new Date(Date.UTC(2026, 0, 2, 3, 0, sec)).toISOString(),
@@ -30,5 +30,16 @@ describe('system', () => {
     expect(formatPercent(42.6)).toBe('43%')
     expect(formatRate(512)).toBe('512 B/s')
     expect(formatRate(1536)).toBe('1.50 KB/s')
+  })
+})
+
+describe('scaleBytes', () => {
+  it('picks one unit for all values so ticks stay round and short', () => {
+    const r = scaleBytes([70 * 1024 * 1024, 30 * 1024 * 1024], ['B', 'KB', 'MB', 'GB'])
+    expect(r.unit).toBe('MB')
+    expect(r.values).toEqual([70, 30])
+    expect(r.format(25)).toBe('25 MB')
+    expect(r.format(2.5)).toBe('2.5 MB')
+    expect(scaleBytes([0, 0], ['B/s', 'KB/s']).unit).toBe('B/s')
   })
 })
