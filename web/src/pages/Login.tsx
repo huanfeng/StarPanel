@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button, Field, Input, Logo } from '@star/ui'
+import { BRAND_GLYPH } from '../lib/brand'
 import { login } from '../lib/api'
 
 const USER_KEY = 'starpanel-username'
@@ -46,7 +47,7 @@ export default function Login() {
     <div className="grid min-h-dvh place-items-center bg-bg p-4">
       {/* 标准的 username/password 字段与 autocomplete,浏览器的密码管理器可以记住账号密码 */}
       <form onSubmit={submit} method="post" className="w-full max-w-sm rounded-2xl border border-border bg-surface p-6 shadow-md">
-        <Logo name="StarPanel" className="mb-2" />
+        <Logo name="StarPanel" glyph={BRAND_GLYPH} className="mb-2" />
         <p className="mb-6 text-sm text-muted">使用管理员账号管理家庭网络。</p>
         <div className="grid gap-4">
           <Field label="账号">

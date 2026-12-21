@@ -5,6 +5,7 @@ import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-route
 import { Toaster, toast } from 'sonner'
 import { Activity, Cpu, Gauge, Globe, Network, Route as RouteIcon, Server, Settings, ShieldCheck } from 'lucide-react'
 import { AppShell, Logo, SidebarAccount, TooltipProvider, type NavGroup } from '@star/ui'
+import { BRAND_GLYPH } from './lib/brand'
 import { api, ApiError, logout, setUnauthorizedHandler, type SessionInfo } from './lib/api'
 import Login from './pages/Login'
 import Overview from './pages/Overview'
@@ -64,7 +65,13 @@ function Account({ username }: { username: string }) {
 function Shell() {
   const session = useQuery({ queryKey: ['session'], queryFn: () => api<SessionInfo>('/api/session'), staleTime: Infinity })
   if (session.error instanceof ApiError && session.error.status === 401) return <Navigate to="/login" replace />
-  return <AppShell brand={<Logo name="StarPanel" />} nav={NAV} sidebarFooter={session.data ? <Account username={session.data.username} /> : null} />
+  return (
+    <AppShell
+      brand={<Logo name="StarPanel" glyph={BRAND_GLYPH} />}
+      nav={NAV}
+      sidebarFooter={session.data ? <Account username={session.data.username} /> : null}
+    />
+  )
 }
 
 function Routing() {
