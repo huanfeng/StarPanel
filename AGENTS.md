@@ -22,6 +22,8 @@
 - 生产实例正在实际使用，**不得随意重启**。`scripts/deploy.sh` 默认只部署到独立的测试实例；`scripts/deploy.sh -p` 更新生产，**必须先经用户确认**。
 - 测试实例与生产都用 host 网络：测试实例里的穿透规则端口不能与生产重复，也不要配置会修改真实 DNS 的 DDNS 任务或 Webhook。
 - 服务器上的数据卷保存全部规则、证书、账号；操作卷之前先备份，往容器里管道写文件必须用 `docker exec -i`。
+- 公开发布：推送 `v*` 标签（如 `v1.0.0`）由 GitHub Actions（`.github/workflows/release.yml`）构建 amd64 + arm64 镜像并推到 `ghcr.io/huanfeng/starpanel`；打标签前须经用户确认。
+- 面向其他用户的部署入口是根目录 `compose.yaml`（使用公开镜像）和 `scripts/install.sh`（一键安装 / 升级），两者的变量与行为改动要同步，并同步 README「快速开始」。
 - 镜像在本机交叉编译后上传，不在服务器上构建。部署配置在不提交的 `.local/deploy.env`（模板 `scripts/deploy.env.example`）。
 
 ## 个人信息（必须遵守）

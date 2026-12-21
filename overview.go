@@ -256,8 +256,14 @@ func (a *webApp) overviewSystem(now time.Time) overviewSystem {
 		Version: buildVersion(), Time: now}
 }
 
-// buildVersion 返回版本控制信息（短提交号），没有则为 dev。
+// version 由发布构建通过 -ldflags "-X main.version=v1.2.3" 注入；为空时退回到版本控制信息。
+var version string
+
+// buildVersion 返回发布版本号；没有时返回版本控制信息（短提交号），都没有则为 dev。
 func buildVersion() string {
+	if version != "" {
+		return version
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "dev"

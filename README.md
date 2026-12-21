@@ -2,50 +2,72 @@
 
 StarPanel 是独立运行的 Go 家庭网络面板，支持 STUN 穿透、TCP／UDP 转发、公网连通性验证，以及通过 Webhook 发布公网 IP 和端口。与 CC Remote 可通过令牌保护的 API 配合使用。STUN、协调服务和公网探针处理探测或信令，穿透规则接到的业务连接由宿主转发。
 
-## Windows 原生运行
+## 快速开始（Linux + Docker）
 
-安装 Go 1.26 或更新版本，以及 Node.js 与 pnpm（构建管理界面），在 PowerShell 7 运行以下命令。设置一个至少 12 字符的独立密码，然后打开 [StarPanel](http://127.0.0.1:8789/) 登录。
+需要 Linux 宿主机（x86_64 或 arm64）以及 Docker Engine 和 Docker Compose v2。镜像发布在 `ghcr.io/huanfeng/starpanel`，同时提供 amd64 与 arm64。
 
-```powershell
-cd web; pnpm install; pnpm build; cd ..   # 管理界面构建到 web/dist，随后嵌入二进制
-go build -trimpath -o StarPanel.exe .
-$env:STARPANEL_ADMIN_USER = 'admin'
-$env:STARPANEL_ADMIN_PASSWORD = Read-Host -MaskInput 'StarPanel 管理密码'
-.\StarPanel.exe web
-```
-
-长期部署时，可设置 `STARPANEL_ADMIN_PASSWORD_FILE` 指向受系统权限保护的密码文件。启动环境提供的是**初始**账号和密码（密码至少 6 个字符）。登录后可在左侧「设置 › 账号」中直接修改账号和密码，立即生效、无需重启；修改结果以加盐哈希保存在规则文件旁的 `rules.json.admin.json`，此后优先于环境变量。忘记密码时删除该文件并重启，即恢复为初始账号和密码（Docker 部署：`docker run --rm -v starpanel_starpanel_data:/data busybox rm /data/rules.json.admin.json` 后 `docker compose restart`）。协调服务和验证探针沿用 `NAT_TRAVERSE_KEY` 等已有配置。
-
-## Linux Docker 部署
-
-在安装 Docker Engine 和 Docker Compose 的 Linux 宿主机执行以下命令。密码文件会挂载给容器的非 root 用户读取，宿主机上用权限为 `0700` 的父目录限制访问。
+### 一键安装
 
 ```sh
-mkdir -p .secrets
-chmod 0700 .secrets
-LC_ALL=C tr -dc 'A-Za-z0-9!@#%^*_+=-' </dev/urandom | head -c 16 > .secrets/admin_password   # 16 位随机字母、数字和符号
-chmod 0444 .secrets/admin_password
-export STARPANEL_ADMIN_USER=admin
-docker compose up -d --build
+curl -fsSL https://raw.githubusercontent.com/huanfeng/StarPanel/main/scripts/install.sh | bash
 ```
 
-部署使用 `network_mode: host`，让容器直接使用 Linux 宿主机的网卡和动态端口。请在宿主机防火墙开放规则所用的 TCP 或 UDP 端口。管理界面默认监听 `127.0.0.1:8789`。数据保存在 `starpanel_data` 卷的 `/data` 下，备份时保留规则、STUN 设置和规则日志。镜像支持 Linux amd64 和 arm64。默认容器不具备自动修改宿主机防火墙所需权限。 [Docker 主机网络](https://docs.docker.com/engine/network/drivers/host/) · [Compose Secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
+脚本会在 `/opt/starpanel` 下载 `compose.yaml`，生成 `.env` 与 16 位随机初始密码（`.secrets/admin_password`），拉取镜像并启动，最后打印管理地址和初始账号密码。管理界面默认监听本机内网 IP 的 `8789` 端口，并自动使用自签名证书启用 HTTPS（见下文 [HTTPS 管理入口](#https-管理入口)）。
 
-远程首次管理可在自己的电脑上运行 `ssh -N -L 127.0.0.1:8789:127.0.0.1:8789 user@linux-host`，然后打开本机的 [StarPanel](http://127.0.0.1:8789/)。用于持续访问时，在宿主机配置下文的 HTTPS 入口。
+可在 `bash` 前设置环境变量覆盖默认值：
 
-在 Linux 使用 Docker bridge 会多一层容器网络转换，并且需要显式管理入站端口。Docker Desktop 的主机网络也无法绑定到宿主机的指定网卡地址。Windows 上需要完整的宿主网卡、监听和映射能力时，使用原生 `StarPanel.exe`。 [Docker Desktop 主机网络限制](https://docs.docker.com/engine/network/drivers/host/#limitations)
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `STARPANEL_DIR` | `/opt/starpanel` | 安装目录 |
+| `STARPANEL_LISTEN` | 本机内网 IP:8789 | 管理界面监听地址，必须是具体 IP；`127.0.0.1:8789` 只允许本机访问 |
+| `STARPANEL_ADMIN_USER` | `admin` | 初始管理员账号 |
+| `STARPANEL_VERSION` | `latest` | 镜像版本，如 `1.0.0` |
+
+例如 `curl -fsSL …/install.sh | STARPANEL_LISTEN=127.0.0.1:8789 bash`。**升级**时重新运行同一条命令即可：脚本会更新 `compose.yaml` 并拉取新镜像，已有的 `.env`、初始密码和数据都会保留。
+
+### 使用 compose 模板手动部署
+
+```sh
+mkdir -p starpanel/.secrets && cd starpanel
+curl -fsSLO https://raw.githubusercontent.com/huanfeng/StarPanel/main/compose.yaml
+chmod 0700 .secrets
+LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 16 > .secrets/admin_password   # 初始密码
+chmod 0444 .secrets/admin_password
+echo 'STARPANEL_LISTEN=192.168.1.10:8789' > .env   # 换成宿主机的局域网 IP；不设置则只监听 127.0.0.1:8789
+docker compose up -d
+```
+
+`compose.yaml` 开头列出了 `.env` 可用的变量。升级：`docker compose pull && docker compose up -d`。
+
+### 账号与数据
+
+环境变量和密码文件提供的是**初始**账号和密码（密码至少 6 个字符）。登录后可在左侧「设置 › 账号」中直接修改账号和密码，立即生效、无需重启；修改结果以加盐哈希保存在规则文件旁的 `rules.json.admin.json`，此后优先于初始账号。忘记密码时删除该文件并重启，即恢复为初始账号和密码（Docker 部署：`docker run --rm -v starpanel_starpanel_data:/data busybox rm /data/rules.json.admin.json` 后 `docker compose restart`，卷名前缀与安装目录名一致）。协调服务和验证探针沿用 `NAT_TRAVERSE_KEY` 等已有配置。
+
+部署使用 `network_mode: host`，让容器直接使用宿主机的网卡和动态端口，请在宿主机防火墙开放规则所用的 TCP 或 UDP 端口。容器以非 root 用户运行，根文件系统只读，并去掉了全部 Linux capabilities，默认不具备自动修改宿主机防火墙的权限。数据保存在 `starpanel_data` 卷的 `/data` 下，备份时保留整个卷即可（规则、STUN 设置、账号、证书和规则日志）。 [Docker 主机网络](https://docs.docker.com/engine/network/drivers/host/) · [Compose Secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
+
+管理界面只监听回环地址时，可在自己的电脑上运行 `ssh -N -L 127.0.0.1:8789:127.0.0.1:8789 user@linux-host`，然后打开本机的 [StarPanel](http://127.0.0.1:8789/)。
+
+在 Linux 使用 Docker bridge 会多一层容器网络转换，并且需要显式管理入站端口；Docker Desktop（Windows、macOS）的主机网络也无法绑定到宿主机的指定网卡地址。在这些系统上需要完整的宿主网卡、监听和映射能力时，请从源码构建并原生运行。 [Docker Desktop 主机网络限制](https://docs.docker.com/engine/network/drivers/host/#limitations)
+
+## 从源码构建
+
+需要 Go 1.26 或更新版本，以及 Node.js 与 pnpm（构建管理界面）。
+
+```sh
+(cd web && pnpm install && pnpm build)   # 管理界面构建到 web/dist，随后嵌入二进制
+go build -trimpath -o starpanel .
+STARPANEL_ADMIN_USER=admin STARPANEL_ADMIN_PASSWORD='至少 6 个字符的密码' ./starpanel web
+```
+
+然后打开 [StarPanel](http://127.0.0.1:8789/) 登录。长期运行时，可设置 `STARPANEL_ADMIN_PASSWORD_FILE` 指向受系统权限保护的密码文件，代替 `STARPANEL_ADMIN_PASSWORD`。Windows 上把 `go build` 的输出改为 `starpanel.exe`，并用 PowerShell 的 `$env:STARPANEL_ADMIN_USER = 'admin'` 设置环境变量。
+
+自行构建镜像：先构建 `web/dist`，再 `docker build --build-arg VERSION=dev -t ghcr.io/huanfeng/starpanel:dev .`，并在 `.env` 中设置 `STARPANEL_VERSION=dev`。
 
 ### HTTPS 管理入口
 
 管理监听使用具体 IP，默认只监听回环地址 `127.0.0.1:8789`。
 
-**在局域网内直接使用**：把 `-listen` 改为宿主的局域网 IP，例如 `-listen 192.168.1.10:8789`。未提供证书时，StarPanel 会自动生成自签名证书并启用 HTTPS，无需自备证书。证书和私钥保存在 `<规则文件>.tls/`（Docker 中是 `/data/rules.json.tls/`），重启后复用；监听地址变化或临近到期（5 年有效期）时自动重新生成。首次访问浏览器会提示证书不受信任，核对启动日志中打印的 SHA-256 指纹后选择继续访问即可。Docker 部署时在 `compose.override.yaml` 里覆盖启动命令：
-
-```yaml
-services:
-  starpanel:
-    command: [web, -rules-file, /data/rules.json, -listen, "192.168.1.10:8789"]
-```
+**在局域网内直接使用**：把 `-listen` 改为宿主的局域网 IP，例如 `-listen 192.168.1.10:8789`。未提供证书时，StarPanel 会自动生成自签名证书并启用 HTTPS，无需自备证书。证书和私钥保存在 `<规则文件>.tls/`（Docker 中是 `/data/rules.json.tls/`），重启后复用；监听地址变化或临近到期（5 年有效期）时自动重新生成。首次访问浏览器会提示证书不受信任，核对启动日志（`docker compose logs`）中打印的 SHA-256 指纹后选择继续访问即可。Docker 部署时在 `.env` 中设置 `STARPANEL_LISTEN=192.168.1.10:8789`（一键安装已自动设置）。宿主机 IP 变化后需同步修改，否则容器无法启动。
 
 不支持明文 HTTP：管理密码和会话不应在网络上明文传输。需要受浏览器信任的证书时，配置 `-tls-cert` 和 `-tls-key`。使用自有域名时，证书须覆盖该域名，并用 `-public-url` 指定浏览器实际访问的 HTTPS 地址，例如 `https://panel.example.net:8789`。
 
@@ -322,19 +344,19 @@ A/AAAA 记录保存 IP，由另一个稳定 HTTPS 地址的临时跳转携带端
 
 ## 本地验证
 
-```powershell
+```sh
 go test ./...
 go vet ./...
-cd web; pnpm tsc -b; pnpm test
+(cd web && pnpm tsc -b && pnpm test)
 ```
 
 管理界面在 `web/`（React + `@star/ui`），开发时先用 `go run . web -listen 127.0.0.1:18789` 启动后端，再在 `web/` 运行 `pnpm dev`，接口自动代理到后端。
 
 标准参考：[STUN](https://www.rfc-editor.org/rfc/rfc8489.html)、[NAT 行为探测](https://www.rfc-editor.org/rfc/rfc5780.html)、[UDP 打洞](https://www.rfc-editor.org/rfc/rfc5128.html)、[ICE](https://www.rfc-editor.org/rfc/rfc8445.html)。
 
-## 一键部署到远端 Docker 主机
+## 开发者：部署到自己的远端 Docker 主机
 
-目标机拉取 Go 基础镜像很慢时，用本机交叉编译 + 预编译镜像的方式更新：
+开发时可用本机交叉编译 + 预编译镜像的方式，把当前代码快速部署到通过 SSH 管理的主机（不依赖已发布的镜像）：
 
 ```bash
 cp scripts/deploy.env.example .local/deploy.env   # 填写 DEPLOY_HOST（SSH 免密）、DEPLOY_TEST_LISTEN

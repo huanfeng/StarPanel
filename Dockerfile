@@ -1,12 +1,15 @@
 FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
 ARG TARGETOS
 ARG TARGETARCH
+ARG VERSION=
 WORKDIR /src
-# 前端（web/）依赖私有的 @star/ui 仓库，需先在本机构建：cd web && pnpm install && pnpm build
-COPY go.mod go.sum *.go *.ico ./
+# 前端需先构建到 web/dist（cd web && pnpm install && pnpm build），随后嵌入二进制。
+COPY go.mod go.sum ./
+RUN go mod download
+COPY *.go *.ico ./
 COPY internal/ ./internal/
 COPY web/dist/ ./web/dist/
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/starpanel . \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/starpanel . \
     && install -d -m 0750 /rootfs/data
 
 # busybox 提供 sh、wget 等命令，供规则的「地址变化时执行脚本」使用；只多约 1~2 MB。
