@@ -6,6 +6,8 @@ import { toast } from 'sonner'
 import { Badge, Button, Card, TopBar, copyText, cn } from '@star/ui'
 import { api } from '../lib/api'
 import { formatClock, formatUptime } from '../lib/format'
+import { formatBytes } from '../lib/rules'
+import { formatPercent, type SystemSnapshot } from '../lib/system'
 
 // ───── 接口数据(GET /api/overview)─────
 
@@ -499,13 +501,24 @@ function Attention({ data, now }: { data: OverviewData; now: number }) {
   )
 }
 
-function SystemCard({ data }: { data: OverviewData }) {
+function SystemCard({ data, usage }: { data: OverviewData; usage?: SystemSnapshot }) {
   const s = data.system
+  const cur = usage?.current
   const rows: [string, ReactNode][] = [
     ['管理地址', <Mono key="l">{s.listen || '—'}</Mono>],
     ['HTTPS', TLS_LABELS[s.tls] ?? (s.tls || '—')],
     ['运行时间', formatUptime(s.uptime_seconds)],
     ['版本', s.version || '—'],
+    [
+      '资源占用',
+      cur ? (
+        <Link key="u" to="/system" className="tabular-nums text-accent hover:underline">
+          CPU {formatPercent(cur.cpu)} · 内存 {formatBytes(cur.rss ?? cur.go_memory)} · 连接 {cur.connections}
+        </Link>
+      ) : (
+        '—'
+      ),
+    ],
   ]
   return (
     <Card className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -537,6 +550,7 @@ function SystemCard({ data }: { data: OverviewData }) {
 
 export default function Overview() {
   const q = useQuery({ queryKey: ['overview'], queryFn: () => api<OverviewData>('/api/overview', { timeout: 8000 }), refetchInterval: 5000 })
+  const usage = useQuery({ queryKey: ['system-brief'], queryFn: () => api<SystemSnapshot>('/api/system?brief=1', { timeout: 8000 }), refetchInterval: 5000 })
   const data = q.data
   const now = Date.now()
   return (
@@ -561,7 +575,7 @@ export default function Overview() {
       ) : (
         <>
           <Attention data={data} now={now} />
-          <SystemCard data={data} />
+          <SystemCard data={data} usage={usage.data} />
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <StunCard data={data.rules} />
             <ForwardCard data={data.rules} />

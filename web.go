@@ -28,6 +28,7 @@ import (
 	"starpanel/internal/rules"
 	"starpanel/internal/stun"
 	"starpanel/internal/stunconfig"
+	"starpanel/internal/sysstat"
 	"starpanel/internal/tcpmap"
 )
 
@@ -108,16 +109,18 @@ const (
 )
 
 type webApp struct {
-	ctx          context.Context
-	cfg          webConfig
-	socket       *net.UDPConn
-	featMu       sync.RWMutex
-	features     *featureHub
-	rules        *rules.Manager
-	ddns         *ddns.Manager
-	proxy        *proxy.Manager
-	acme         *acme.Manager
-	started      time.Time
+	ctx      context.Context
+	cfg      webConfig
+	socket   *net.UDPConn
+	featMu   sync.RWMutex
+	features *featureHub
+	rules    *rules.Manager
+	ddns     *ddns.Manager
+	proxy    *proxy.Manager
+	acme     *acme.Manager
+	started  time.Time
+	// stats 定时采样进程资源占用，供「运行状态」页使用。
+	stats        *sysstat.Sampler
 	tlsMode      string
 	stunSettings *stunconfig.Store
 	inheritedTCP *tcpmap.Mapper
@@ -322,6 +325,12 @@ func runWeb(ctx context.Context, args []string) error {
 	if *publicURL != "" {
 		app.host = strings.TrimPrefix(*publicURL, "https://")
 	}
+	app.stats = sysstat.New(sysstat.DefaultInterval, sysstat.DefaultHistory, app.activity)
+	app.jobs.Add(1)
+	go func() {
+		defer app.jobs.Done()
+		app.stats.Run(jobCtx)
+	}()
 	var legacyTCP netip.AddrPort
 	if cfg.tcp.Listen != "" {
 		target, err := net.ResolveTCPAddr("tcp", cfg.tcp.Target)
@@ -401,6 +410,7 @@ func (a *webApp) routes() http.Handler {
 	// 新版前端（web/dist）兜底所有页面路径；具体的接口路由优先匹配。
 	mux.Handle("GET /", spaHandler())
 	a.overviewRoutes(mux)
+	a.systemRoutes(mux)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/vnd.microsoft.icon")
 		_, _ = w.Write(favicon)

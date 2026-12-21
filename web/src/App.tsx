@@ -3,7 +3,7 @@ import { MotionConfig } from 'motion/react'
 import { useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { Toaster, toast } from 'sonner'
-import { Activity, Gauge, Globe, Network, Route as RouteIcon, Server, Settings, ShieldCheck } from 'lucide-react'
+import { Activity, Cpu, Gauge, Globe, Network, Route as RouteIcon, Server, Settings, ShieldCheck } from 'lucide-react'
 import { AppShell, Logo, SidebarAccount, TooltipProvider, type NavGroup } from '@star/ui'
 import { api, ApiError, logout, setUnauthorizedHandler, type SessionInfo } from './lib/api'
 import Login from './pages/Login'
@@ -14,6 +14,7 @@ import DdnsPage from './pages/ddns/DdnsPage'
 import ProxyPage from './pages/ProxyPage'
 import CertsPage from './pages/CertsPage'
 import DiagnosticsPage from './pages/diagnostics/DiagnosticsPage'
+import SystemPage from './pages/SystemPage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -41,6 +42,7 @@ export const NAV: NavGroup[] = [
   {
     title: '系统',
     items: [
+      { to: '/system', label: '运行状态', icon: Cpu },
       { to: '/diagnostics', label: '网络诊断', icon: Activity },
       { to: '/settings', label: '设置', icon: Settings },
     ],
@@ -85,6 +87,7 @@ function Routing() {
         <Route path="/proxy" element={<ProxyPage />} />
         <Route path="/certs" element={<CertsPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />
+        <Route path="/system" element={<SystemPage />} />
         {/* 旧版界面的地址 */}
         <Route path="/rules" element={<Navigate to="/traversal" replace />} />
         <Route path="/stun" element={<Navigate to="/traversal?tab=settings" replace />} />
