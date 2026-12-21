@@ -603,6 +603,12 @@ function RuleDetails({
                   ['保活', status?.keepalive],
                   ['NAT-PMP 网关', status?.gateway || rule.natpmp_gateway],
                   ['UPnP', status?.upnp || (rule.upnp ? '等待映射' : '')],
+                  [
+                    '路由器外网',
+                    status?.upnp_external
+                      ? `${status.upnp_external}${status.upnp_double_nat ? '(内网地址:双层 NAT,外层由上游设备映射,UPnP 只打通了路由器这一层)' : ''}`
+                      : undefined,
+                  ],
                   ['流量', trafficText(shown)],
                   ['错误', status?.error],
                   ['最近检测', formatClock(status?.checked_at) || '—'],

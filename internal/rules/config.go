@@ -63,6 +63,9 @@ type Rule struct {
 	WebhookRetryStrategy   string             `json:"webhook_retry_strategy,omitempty"`
 	WebhookSuccessStatuses string             `json:"webhook_success_statuses,omitempty"`
 	WebhookSuccess         string             `json:"webhook_success_contains,omitempty"`
+	// WebhookCheckURL/WebhookCheckContains：可选的回读校验，确认接收方对外提供的内容已是当前地址。
+	WebhookCheckURL      string `json:"webhook_check_url,omitempty"`
+	WebhookCheckContains string `json:"webhook_check_contains,omitempty"`
 	// UPnP 为 true 时请路由器把同号外部端口映射到监听端口；UPnPGateway 可选，指定网关 IPv4。
 	UPnP        bool   `json:"upnp,omitempty"`
 	UPnPGateway string `json:"upnp_gateway,omitempty"`
@@ -247,7 +250,7 @@ func (r *Rule) normalizeWebhook() error {
 	customSettings := r.WebhookMethod != "" || r.WebhookTrigger != "" || r.WebhookBody != "" ||
 		r.WebhookBearerToken != nil || r.WebhookHeaders != nil || r.WebhookRetries != 0 ||
 		r.WebhookRetrySeconds != 0 || r.WebhookSuccess != "" || r.WebhookTimeout != 0 ||
-		r.WebhookRetryStrategy != "" || r.WebhookSuccessStatuses != ""
+		r.WebhookRetryStrategy != "" || r.WebhookSuccessStatuses != "" || r.WebhookCheckURL != "" || r.WebhookCheckContains != ""
 	if r.WebhookURL == "" {
 		if customSettings {
 			return errors.New("Webhook 配置需要填写 URL")
@@ -295,6 +298,7 @@ func (r *Rule) normalizeWebhook() error {
 	r.WebhookTimeout = webhook.TimeoutSeconds
 	r.WebhookRetryStrategy = webhook.RetryStrategy
 	r.WebhookSuccessStatuses = webhook.SuccessStatuses
+	r.WebhookCheckURL, r.WebhookCheckContains = webhook.CheckURL, webhook.CheckContains
 	if webhook.BearerToken != "" {
 		r.WebhookBearerToken = &webhook.BearerToken
 	}
@@ -309,6 +313,7 @@ func (r Rule) customWebhook() publish.Webhook {
 		URL: r.WebhookURL, Method: r.WebhookMethod, Body: r.WebhookBody,
 		Retries: r.WebhookRetries, RetryIntervalSeconds: r.WebhookRetrySeconds, SuccessContains: r.WebhookSuccess,
 		TimeoutSeconds: r.WebhookTimeout, RetryStrategy: r.WebhookRetryStrategy, SuccessStatuses: r.WebhookSuccessStatuses,
+		CheckURL: r.WebhookCheckURL, CheckContains: r.WebhookCheckContains,
 	}
 	if r.WebhookBearerToken != nil {
 		webhook.BearerToken = *r.WebhookBearerToken

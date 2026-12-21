@@ -40,6 +40,9 @@ type Webhook struct {
 	TimeoutSeconds       int
 	SuccessStatuses      string
 	SuccessContains      string
+	// CheckURL/CheckContains 是可选的回读校验（见 webhook_check.go），两者都是模板。
+	CheckURL      string
+	CheckContains string
 }
 
 type WebhookResult struct {
@@ -109,6 +112,9 @@ func (w *Webhook) Normalize() error {
 	}
 	w.SuccessStatuses = strings.TrimSpace(w.SuccessStatuses)
 	if _, err := parseWebhookStatuses(w.SuccessStatuses); err != nil {
+		return err
+	}
+	if err := w.normalizeCheck(); err != nil {
 		return err
 	}
 	if len(w.BearerToken) > 2048 || !validHeaderValue(w.BearerToken) || strings.ContainsAny(w.BearerToken, " \t") {

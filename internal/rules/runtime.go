@@ -128,9 +128,10 @@ func (m *Manager) run(ctx context.Context, e *entry) {
 func clearRuntime(s *Status, network string) {
 	s.Local, s.Mapped, s.Observer, s.Keepalive = "", "", "", ""
 	s.Gateway, s.UPnP, s.Verification, s.HTTPSURL, s.Webhook, s.Error = "", "", "", "", "", ""
+	s.UPnPState, s.UPnPExternal, s.UPnPDoubleNAT = "", "", false
 	s.Network = network
 	s.CheckedAt = time.Time{}
-	if s.WebhookState == "sending" {
+	if s.WebhookState == "sending" || s.WebhookState == "checking" {
 		// 监听重建会取消进行中的投递，不能停在「发送中」
 		s.WebhookState = ""
 	}
@@ -302,6 +303,20 @@ type publication struct {
 	delivered              publish.Update
 	mappedWebhookStarted   bool
 	verifiedWebhookStarted bool
+	// recheck 记录回读校验通过的投递，供之后定期回读，发现被覆盖时重新发送。
+	recheck struct {
+		sync.Mutex
+		update  *publish.Update
+		at      time.Time
+		running bool
+	}
+}
+
+// confirmed 记下回读校验已通过的投递。
+func (p *publication) confirmed(update publish.Update) {
+	p.recheck.Lock()
+	p.recheck.update, p.recheck.at = &update, time.Now()
+	p.recheck.Unlock()
 }
 
 func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPort) (*running, error) {
@@ -371,9 +386,13 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 		if canPublishMapped && !job.mappedWebhookStarted {
 			job.mappedWebhookStarted = true
 			r.jobs.Go(func() {
-				m.deliverWebhook(job.ctx, e, publish.ObservedMapping(rule.Protocol, o.mapped, o.checked), nil)
+				update := publish.ObservedMapping(rule.Protocol, o.mapped, o.checked)
+				if m.deliverWebhook(job.ctx, e, update, nil) {
+					job.confirmed(update)
+				}
 			})
 		}
+		m.maybeRecheck(e, job, r.jobs.Go)
 		if !canVerify {
 			return
 		}
@@ -536,18 +555,31 @@ func (m *Manager) launch(parent context.Context, e *entry, endpoint netip.AddrPo
 			options.Internal = netip.MustParseAddrPort(rule.Target)
 			destination = rule.Target
 		}
-		r.upnp, err = upnp.Start(ctx, options, func(err error) {
-			text, level := fmt.Sprintf("UPnP 已映射外部端口 %d → %s", local.Port(), destination), "success"
-			if err != nil {
-				text, level = "UPnP 失败："+err.Error(), "error"
+		r.upnp, err = upnp.Start(ctx, options, func(report upnp.Report) {
+			err := report.Err
+			text, level, state := fmt.Sprintf("UPnP 已映射外部端口 %d → %s", local.Port(), destination), "success", "confirmed"
+			switch {
+			case err != nil:
+				text, level, state = "UPnP 失败："+err.Error(), "error", "failed"
+			case report.Unconfirmed:
+				text, state = text+"（路由器不支持回读，未能确认）", "unconfirmed"
+			default:
+				text += "（路由器已确认）"
+			}
+			external := ""
+			if report.ExternalIP.IsValid() {
+				external = report.ExternalIP.String()
 			}
 			var statusChanged, changed bool
 			m.update(ctx, e, func(s *Status) {
-				statusChanged = s.UPnP != text
-				s.UPnP = text
+				statusChanged = s.UPnP != text || s.UPnPExternal != external
+				s.UPnP, s.UPnPState, s.UPnPExternal, s.UPnPDoubleNAT = text, state, external, report.DoubleNAT()
 				changed = online != (err == nil)
 				online = err == nil
 			})
+			if statusChanged && report.DoubleNAT() {
+				text += "；路由器外网地址 " + external + " 是内网地址，上游还有一层 NAT，外部访问还依赖上游设备的映射"
+			}
 			if statusChanged {
 				m.record(ctx, e, level, "gateway", text)
 			}
@@ -678,7 +710,11 @@ func (m *Manager) verify(ctx context.Context, e *entry, job *publication, startD
 	if rule.WebhookMethod != "" {
 		if !job.verifiedWebhookStarted {
 			job.verifiedWebhookStarted = true
-			startDelivery(func() { m.deliverWebhook(ctx, e, verified, nil) })
+			startDelivery(func() {
+				if m.deliverWebhook(ctx, e, verified, nil) {
+					job.confirmed(verified)
+				}
+			})
 		}
 		return
 	}
@@ -689,14 +725,15 @@ func (m *Manager) verify(ctx context.Context, e *entry, job *publication, startD
 	}
 }
 
-func (m *Manager) deliverWebhook(ctx context.Context, e *entry, update publish.Update, delivered *publish.Update) {
+// deliverWebhook 投递一次地址更新。配置了回读地址时，投递成功后再回读确认接收方已生效，
+// 回读仍是旧内容就重新投递，最多 webhookCheckRounds 轮。返回 true 表示回读校验已通过。
+func (m *Manager) deliverWebhook(ctx context.Context, e *entry, update publish.Update, delivered *publish.Update) bool {
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	rule := m.resolved(e.rule)
 	update.RuleID, update.RuleName = rule.ID, rule.Name
 	m.update(ctx, e, func(s *Status) { s.Webhook, s.WebhookState = "正在发送 Webhook", "sending" })
-	var err error
 	observe := func(attempt publish.WebhookAttempt) {
 		level, message := describeWebhookAttempt(attempt)
 		m.record(ctx, e, level, "webhook", message)
@@ -704,38 +741,177 @@ func (m *Manager) deliverWebhook(ctx context.Context, e *entry, update publish.U
 			m.update(ctx, e, func(s *Status) { s.Webhook = message })
 		}
 	}
-	if rule.WebhookMethod == "" {
-		if m.sendUpdate == nil {
-			_, err = publish.DeliverUpdate(ctx, rule.WebhookURL, m.opts.WebhookToken, update, observe)
+	custom := rule.customWebhook()
+	checking := rule.WebhookMethod != "" && custom.CheckURL != ""
+	var err error
+	checked := false
+	for round := 1; ; round++ {
+		if rule.WebhookMethod == "" {
+			if m.sendUpdate == nil {
+				_, err = publish.DeliverUpdate(ctx, rule.WebhookURL, m.opts.WebhookToken, update, observe)
+			} else {
+				err = m.sendUpdate(ctx, rule.WebhookURL, m.opts.WebhookToken, update)
+			}
 		} else {
-			err = m.sendUpdate(ctx, rule.WebhookURL, m.opts.WebhookToken, update)
+			if m.sendWebhook == nil {
+				_, err = publish.DeliverWebhook(ctx, custom, update, observe)
+			} else {
+				err = m.sendWebhook(ctx, custom, update)
+			}
 		}
-	} else {
-		if m.sendWebhook == nil {
-			_, err = publish.DeliverWebhook(ctx, rule.customWebhook(), update, observe)
-		} else {
-			err = m.sendWebhook(ctx, rule.customWebhook(), update)
+		if err != nil || !checking {
+			break
 		}
+		m.update(ctx, e, func(s *Status) {
+			s.Webhook, s.WebhookState = "Webhook 已发送，正在回读确认接收方已生效", "checking"
+		})
+		m.record(ctx, e, "info", "webhook", "Webhook 已发送，开始回读校验")
+		err = m.readback(ctx, e, custom, update, webhookCheckDelays)
+		if err == nil {
+			checked = true
+			break
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		if round == webhookCheckRounds {
+			err = fmt.Errorf("回读校验未通过（已发送 %d 轮）：%w", round, err)
+			break
+		}
+		m.record(ctx, e, "warn", "webhook", fmt.Sprintf("回读仍不是当前地址，重新发送 Webhook（第 %d/%d 轮）", round+1, webhookCheckRounds))
+		m.update(ctx, e, func(s *Status) { s.WebhookState = "sending" })
+	}
+	if ctx.Err() != nil && err != nil {
+		return false
 	}
 	message, level := "Webhook 已发送", "success"
+	if checked {
+		message = "Webhook 已发送，回读确认接收方已生效"
+	}
 	if err != nil {
 		message, level = "Webhook 发送失败："+err.Error(), "error"
 	} else if delivered != nil {
 		*delivered = update
 	}
 	now := time.Now().UTC()
+	address := net.JoinHostPort(update.Address, strconv.Itoa(int(update.Port)))
 	m.update(ctx, e, func(s *Status) {
 		s.Webhook = message
 		if err != nil {
 			s.WebhookState, s.WebhookError, s.WebhookErrorAt = "failed", err.Error(), now
-		} else {
-			s.WebhookState, s.WebhookSent, s.WebhookSentAt = "ok", net.JoinHostPort(update.Address, strconv.Itoa(int(update.Port))), now
+			return
+		}
+		s.WebhookState, s.WebhookSent, s.WebhookSentAt = "ok", address, now
+		if checked {
+			s.WebhookChecked, s.WebhookCheckedAt = address, now
 		}
 	})
 	m.record(ctx, e, level, "webhook", message)
 	if err != nil && rule.WebhookMethod == "" {
 		m.record(ctx, e, "warn", "webhook", "下次公网验证通过后将重试 Webhook")
 	}
+	return checked
+}
+
+const (
+	// webhookCheckRounds 是回读不一致时最多投递的轮数（含第一次）。
+	webhookCheckRounds = 3
+	// webhookRecheckInterval 是回读通过后再次回读的间隔，用来发现接收方的数据被别的写入覆盖。
+	webhookRecheckInterval = 10 * time.Minute
+)
+
+// 每轮投递后的回读时间点（相对上一次回读）。接收方常用最终一致的存储（如 Cloudflare KV
+// 写入后最多约 60 秒全球可见，读取再叠加边缘缓存），所以前几次失败不算数，累计约 2 分钟才判定不一致。
+var (
+	webhookCheckDelays   = []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second, 60 * time.Second}
+	webhookRecheckDelays = []time.Duration{0, 10 * time.Second, 30 * time.Second, 60 * time.Second}
+)
+
+// readback 按 delays 反复回读，直到接收方返回期望内容或次数用完；返回最后一次的错误。
+func (m *Manager) readback(ctx context.Context, e *entry, webhook publish.Webhook, update publish.Update, delays []time.Duration) error {
+	check := m.checkWebhook
+	if check == nil {
+		check = publish.CheckWebhook
+	}
+	var last error
+	for i, delay := range delays {
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+		result, err := check(ctx, webhook, update)
+		if err == nil {
+			m.record(ctx, e, "success", "webhook", fmt.Sprintf("回读校验通过（第 %d 次，%d ms）：接收方已包含 %s", i+1, result.ElapsedMS, result.Expected))
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		last = err
+		if i == len(delays)-1 {
+			break
+		}
+		m.record(ctx, e, "info", "webhook", fmt.Sprintf("回读第 %d 次未通过：%s；%s 后再试", i+1, err.Error(), delays[i+1]))
+	}
+	return last
+}
+
+// maybeRecheck 在回读通过一段时间后再回读一次；内容被覆盖成别的地址时重新发送 Webhook。
+func (m *Manager) maybeRecheck(e *entry, job *publication, start func(func())) {
+	job.recheck.Lock()
+	if job.recheck.update == nil || job.recheck.running || time.Since(job.recheck.at) < webhookRecheckInterval {
+		job.recheck.Unlock()
+		return
+	}
+	job.recheck.running = true
+	update := *job.recheck.update
+	job.recheck.Unlock()
+	start(func() {
+		ok := false
+		defer func() {
+			job.recheck.Lock()
+			job.recheck.running, job.recheck.at = false, time.Now()
+			if !ok && job.ctx.Err() == nil {
+				job.recheck.update = nil // 重新投递失败：不再定期回读，等下一次映射或投递
+			}
+			job.recheck.Unlock()
+		}()
+		rule := m.resolved(e.rule)
+		webhook := rule.customWebhook()
+		if rule.WebhookMethod == "" || webhook.CheckURL == "" {
+			return
+		}
+		check := m.checkWebhook
+		if check == nil {
+			check = publish.CheckWebhook
+		}
+		if _, err := check(job.ctx, webhook, update); err == nil {
+			ok = true
+			now := time.Now().UTC()
+			m.update(job.ctx, e, func(s *Status) { s.WebhookCheckedAt = now })
+			return
+		}
+		if job.ctx.Err() != nil {
+			return
+		}
+		// 单次不一致可能只是缓存抖动，按回读节奏再确认几次才重新投递。
+		if err := m.readback(job.ctx, e, webhook, update, webhookRecheckDelays[1:]); err == nil {
+			ok = true
+			now := time.Now().UTC()
+			m.update(job.ctx, e, func(s *Status) { s.WebhookCheckedAt = now })
+			return
+		} else if job.ctx.Err() != nil {
+			return
+		} else {
+			m.record(job.ctx, e, "warn", "webhook", "定期回读发现接收方已不是当前地址（"+err.Error()+"），重新发送 Webhook")
+		}
+		ok = m.deliverWebhook(job.ctx, e, update, nil)
+	})
 }
 
 func verifyEndpoint(ctx context.Context, rule Rule, key string, mapped netip.AddrPort) (publish.Update, error) {

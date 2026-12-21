@@ -12,7 +12,7 @@ import (
 
 // GlobalWebhook 是所有勾选「使用全局 Webhook」的 STUN 规则共用的自定义 Webhook 模板。
 // JSON 字段名与 Rule 中的 webhook_* 字段一致，前端可复用同一套表单。
-// 令牌和请求头与规则内配置一样只写不读：读取时只返回是否已设置。
+// 这是内网管理后台的功能，令牌和请求头随配置一起返回，方便核对和维护。
 type GlobalWebhook struct {
 	WebhookURL             string             `json:"webhook_url"`
 	WebhookMethod          string             `json:"webhook_method,omitempty"`
@@ -26,9 +26,11 @@ type GlobalWebhook struct {
 	WebhookRetryStrategy   string             `json:"webhook_retry_strategy,omitempty"`
 	WebhookSuccessStatuses string             `json:"webhook_success_statuses,omitempty"`
 	WebhookSuccess         string             `json:"webhook_success_contains,omitempty"`
+	WebhookCheckURL        string             `json:"webhook_check_url,omitempty"`
+	WebhookCheckContains   string             `json:"webhook_check_contains,omitempty"`
 }
 
-// GlobalWebhookView 是返回给管理界面的形式，不含令牌和请求头的值。
+// GlobalWebhookView 是返回给管理界面的形式（含令牌和请求头）。
 type GlobalWebhookView struct {
 	GlobalWebhook
 	WebhookBearerTokenSet bool     `json:"webhook_bearer_token_set,omitempty"`
@@ -42,6 +44,7 @@ func globalFromRule(r Rule) GlobalWebhook {
 		WebhookRetries: r.WebhookRetries, WebhookRetrySeconds: r.WebhookRetrySeconds,
 		WebhookTimeout: r.WebhookTimeout, WebhookRetryStrategy: r.WebhookRetryStrategy,
 		WebhookSuccessStatuses: r.WebhookSuccessStatuses, WebhookSuccess: r.WebhookSuccess,
+		WebhookCheckURL: r.WebhookCheckURL, WebhookCheckContains: r.WebhookCheckContains,
 	}
 }
 
@@ -50,6 +53,7 @@ func (g GlobalWebhook) applyTo(r *Rule) {
 	r.WebhookBearerToken, r.WebhookHeaders = g.WebhookBearerToken, g.WebhookHeaders
 	r.WebhookRetries, r.WebhookRetrySeconds, r.WebhookTimeout = g.WebhookRetries, g.WebhookRetrySeconds, g.WebhookTimeout
 	r.WebhookRetryStrategy, r.WebhookSuccessStatuses, r.WebhookSuccess = g.WebhookRetryStrategy, g.WebhookSuccessStatuses, g.WebhookSuccess
+	r.WebhookCheckURL, r.WebhookCheckContains = g.WebhookCheckURL, g.WebhookCheckContains
 }
 
 // resolved 返回规则实际生效的配置：使用全局 Webhook 的规则在此合并全局模板，
@@ -67,7 +71,7 @@ func (m *Manager) resolved(rule Rule) Rule {
 
 func (m *Manager) globalPath() string { return m.opts.Path + ".webhook.json" }
 
-// GlobalWebhook 返回当前全局 Webhook（不含密钥值）。
+// GlobalWebhook 返回当前全局 Webhook。
 func (m *Manager) GlobalWebhook() GlobalWebhookView {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -82,7 +86,6 @@ func globalView(g GlobalWebhook) GlobalWebhookView {
 		}
 		slices.Sort(view.WebhookHeaderNames)
 	}
-	view.WebhookBearerToken, view.WebhookHeaders = nil, nil
 	return view
 }
 

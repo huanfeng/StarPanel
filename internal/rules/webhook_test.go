@@ -2,11 +2,9 @@ package rules
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/netip"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,7 +12,7 @@ import (
 	"starpanel/internal/publish"
 )
 
-func TestWebhookCredentialsAreWriteOnlyAndPreservedOnUnchangedURL(t *testing.T) {
+func TestWebhookCredentialsPreservedOnUnchangedURL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
 	manager, err := Open(t.Context(), Options{Path: path})
 	if err != nil {
@@ -33,20 +31,17 @@ func TestWebhookCredentialsAreWriteOnlyAndPreservedOnUnchangedURL(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertRedacted := func(view View) {
+	// 内网管理后台：令牌和请求头随规则一起返回，方便核对和维护。
+	assertVisible := func(view View) {
 		t.Helper()
-		data, err := json.Marshal(view)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if view.Rule.WebhookBearerToken != nil || view.Rule.WebhookHeaders != nil ||
-			strings.Contains(string(data), "test-secret") || !view.Rule.WebhookBearerTokenSet ||
+		if view.Rule.WebhookBearerToken == nil || *view.Rule.WebhookBearerToken != token || view.Rule.WebhookHeaders == nil ||
+			(*view.Rule.WebhookHeaders)["X-Webhook-Key"] != "test-secret-header" || !view.Rule.WebhookBearerTokenSet ||
 			len(view.Rule.WebhookHeaderNames) != 1 || view.Rule.WebhookHeaderNames[0] != "X-Webhook-Key" {
-			t.Fatal("public rule contains credentials or lacks metadata")
+			t.Fatal("public rule must expose credentials with metadata")
 		}
 	}
-	assertRedacted(view)
-	assertRedacted(manager.List()[0])
+	assertVisible(view)
+	assertVisible(manager.List()[0])
 
 	id := view.Rule.ID
 	assertSaved := func(wantToken, wantHeader string) {
@@ -67,12 +62,12 @@ func TestWebhookCredentialsAreWriteOnlyAndPreservedOnUnchangedURL(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertRedacted(view)
+	assertVisible(view)
 	view, err = manager.SetEnabled(id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertRedacted(view)
+	assertVisible(view)
 	assertSaved(token, headers["x-webhook-key"])
 
 	if _, err = manager.SetEnabled(id, false); err != nil {

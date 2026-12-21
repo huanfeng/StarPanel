@@ -1,6 +1,8 @@
 // Package upnp 是一个最小的 UPnP IGD 客户端：通过 SSDP 找到网关，
 // 用 WANIPConnection/WANPPPConnection 的 AddPortMapping 把外部端口映射到本机监听端口，
 // 并定期续约；停止时删除映射。外部端口与本地端口相同，语义与 natpmp 包一致。
+// 每次映射成功后用 GetSpecificPortMappingEntry 回读确认路由器确实记下了这条映射，
+// 并用 GetExternalIPAddress 读取路由器的外网地址（内网地址说明上游还有一层 NAT）。
 package upnp
 
 import (
@@ -49,6 +51,24 @@ type Options struct {
 	Internal netip.AddrPort
 }
 
+// Report 是一次映射尝试的结果。
+type Report struct {
+	Err error
+	// Confirmed 表示路由器回读到的映射与请求一致；Unconfirmed 表示路由器不支持回读，
+	// 只能以添加成功为准。两者都为 false 且 Err 为空不会出现。
+	Confirmed   bool
+	Unconfirmed bool
+	// ExternalIP 是路由器报告的外网地址，读取失败时为零值。
+	ExternalIP netip.Addr
+}
+
+// DoubleNAT 表示路由器的外网地址本身是内网或运营商级 NAT 地址：
+// UPnP 只打通了这一层，外层还要靠上游设备（光猫等）的映射。
+func (r Report) DoubleNAT() bool {
+	a := r.ExternalIP
+	return a.IsValid() && (a.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(a) || a.IsLinkLocalUnicast())
+}
+
 func (o Options) internal() netip.AddrPort {
 	if o.Internal.IsValid() {
 		return o.Internal
@@ -57,13 +77,13 @@ func (o Options) internal() netip.AddrPort {
 }
 
 // Start 在后台建立并续约映射。report 在每次尝试后调用，不得阻塞或调用 Close。
-func Start(ctx context.Context, opts Options, report func(error)) (*Lease, error) {
+func Start(ctx context.Context, opts Options, report func(Report)) (*Lease, error) {
 	return start(ctx, opts, discover, report)
 }
 
 type locator func(ctx context.Context, source, gateway netip.Addr) (string, error)
 
-func start(ctx context.Context, opts Options, locate locator, report func(error)) (*Lease, error) {
+func start(ctx context.Context, opts Options, locate locator, report func(Report)) (*Lease, error) {
 	opts.Protocol = strings.ToUpper(strings.TrimSuffix(strings.ToLower(opts.Protocol), "4"))
 	if opts.Protocol != "TCP" && opts.Protocol != "UDP" {
 		return nil, errors.New("UPnP 协议必须为 TCP 或 UDP")
@@ -95,7 +115,7 @@ func (l *Lease) Close() {
 	<-l.done
 }
 
-func maintain(ctx context.Context, opts Options, locate locator, report func(error)) {
+func maintain(ctx context.Context, opts Options, locate locator, report func(Report)) {
 	var gw *gateway
 	permanent := false
 	// owned 只在本进程的 AddPortMapping 成功后为 true；只删除自己建立的映射，
@@ -137,6 +157,13 @@ func maintain(ctx context.Context, opts Options, locate locator, report func(err
 				gw, owned = nil, false // 网关不可达：下次重新发现；无法确认映射仍归我们
 			}
 		}
+		var result Report
+		if err == nil {
+			result = gw.confirm(ctx, opts)
+			err = result.Err
+		} else {
+			result.Err = err
+		}
 		if err != nil {
 			next = retryDelay
 		}
@@ -144,7 +171,7 @@ func maintain(ctx context.Context, opts Options, locate locator, report func(err
 			return
 		}
 		if report != nil {
-			report(err)
+			report(result)
 		}
 		timer := time.NewTimer(next)
 		select {
@@ -312,7 +339,7 @@ func describe(ctx context.Context, location string) (*gateway, error) {
 }
 
 func (g *gateway) addMapping(ctx context.Context, opts Options, lease int) error {
-	return g.call(ctx, "AddPortMapping", [][2]string{
+	_, err := g.call(ctx, "AddPortMapping", [][2]string{
 		{"NewRemoteHost", ""},
 		{"NewExternalPort", strconv.Itoa(int(opts.Port))},
 		{"NewProtocol", opts.Protocol},
@@ -322,14 +349,71 @@ func (g *gateway) addMapping(ctx context.Context, opts Options, lease int) error
 		{"NewPortMappingDescription", opts.Description},
 		{"NewLeaseDuration", strconv.Itoa(lease)},
 	})
+	return err
 }
 
 func (g *gateway) deleteMapping(ctx context.Context, opts Options) error {
-	return g.call(ctx, "DeletePortMapping", [][2]string{
+	_, err := g.call(ctx, "DeletePortMapping", [][2]string{
 		{"NewRemoteHost", ""},
 		{"NewExternalPort", strconv.Itoa(int(opts.Port))},
 		{"NewProtocol", opts.Protocol},
 	})
+	return err
+}
+
+// confirm 回读刚添加的映射并读取路由器外网地址。路由器不支持回读（401/602）时
+// 只能以添加成功为准；回读到的映射缺失或指向别处则视为失败，稍后重试。
+func (g *gateway) confirm(ctx context.Context, opts Options) Report {
+	var report Report
+	if data, err := g.call(ctx, "GetExternalIPAddress", nil); err == nil {
+		var reply struct {
+			IP string `xml:"Body>GetExternalIPAddressResponse>NewExternalIPAddress"`
+		}
+		if xml.Unmarshal(data, &reply) == nil {
+			if addr, err := netip.ParseAddr(strings.TrimSpace(reply.IP)); err == nil && addr.Is4() && !addr.IsUnspecified() {
+				report.ExternalIP = addr
+			}
+		}
+	}
+	data, err := g.call(ctx, "GetSpecificPortMappingEntry", [][2]string{
+		{"NewRemoteHost", ""},
+		{"NewExternalPort", strconv.Itoa(int(opts.Port))},
+		{"NewProtocol", opts.Protocol},
+	})
+	var fault *soapFault
+	switch {
+	case errors.As(err, &fault) && (fault.Code == 401 || fault.Code == 602):
+		report.Unconfirmed = true
+		return report
+	case errors.As(err, &fault) && fault.Code == 714:
+		report.Err = errors.New("UPnP 回读失败：路由器报告添加成功，但查不到这条映射")
+		return report
+	case err != nil:
+		// 回读请求本身失败（超时等）不推翻刚才的成功，下次续约再确认。
+		report.Unconfirmed = true
+		return report
+	}
+	var entry struct {
+		Port    string `xml:"Body>GetSpecificPortMappingEntryResponse>NewInternalPort"`
+		Client  string `xml:"Body>GetSpecificPortMappingEntryResponse>NewInternalClient"`
+		Enabled string `xml:"Body>GetSpecificPortMappingEntryResponse>NewEnabled"`
+	}
+	if xml.Unmarshal(data, &entry) != nil || entry.Client == "" {
+		report.Unconfirmed = true
+		return report
+	}
+	want := opts.internal()
+	got := strings.TrimSpace(entry.Client) + ":" + strings.TrimSpace(entry.Port)
+	if got != want.String() {
+		report.Err = fmt.Errorf("UPnP 回读不一致：路由器上这条映射指向 %s，应为 %s", got, want)
+		return report
+	}
+	if enabled := strings.TrimSpace(entry.Enabled); enabled == "0" || strings.EqualFold(enabled, "false") {
+		report.Err = errors.New("UPnP 回读：路由器上这条映射处于停用状态")
+		return report
+	}
+	report.Confirmed = true
+	return report
 }
 
 type soapFault struct {
@@ -350,7 +434,7 @@ func (f *soapFault) Error() string {
 	return fmt.Sprintf("UPnP 网关返回错误 %d", f.Code)
 }
 
-func (g *gateway) call(ctx context.Context, action string, args [][2]string) error {
+func (g *gateway) call(ctx context.Context, action string, args [][2]string) ([]byte, error) {
 	var body strings.Builder
 	body.WriteString(`<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>`)
 	fmt.Fprintf(&body, `<u:%s xmlns:u="%s">`, action, g.serviceType)
@@ -362,25 +446,25 @@ func (g *gateway) call(ctx context.Context, action string, args [][2]string) err
 	fmt.Fprintf(&body, `</u:%s></s:Body></s:Envelope>`, action)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, g.control, strings.NewReader(body.String()))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	request.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
 	request.Header.Set("SOAPAction", `"`+g.serviceType+"#"+action+`"`)
 	response, err := g.client.Do(request)
 	if err != nil {
-		return fmt.Errorf("UPnP %s: %w", action, err)
+		return nil, fmt.Errorf("UPnP %s: %w", action, err)
 	}
 	defer response.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(response.Body, requestLimit))
 	if response.StatusCode == http.StatusOK {
-		return nil
+		return data, nil
 	}
 	var fault struct {
 		Code        int    `xml:"Body>Fault>detail>UPnPError>errorCode"`
 		Description string `xml:"Body>Fault>detail>UPnPError>errorDescription"`
 	}
 	if xml.Unmarshal(data, &fault) == nil && fault.Code != 0 {
-		return &soapFault{Code: fault.Code, Description: fault.Description}
+		return nil, &soapFault{Code: fault.Code, Description: fault.Description}
 	}
-	return fmt.Errorf("UPnP %s: HTTP %d", action, response.StatusCode)
+	return nil, fmt.Errorf("UPnP %s: HTTP %d", action, response.StatusCode)
 }

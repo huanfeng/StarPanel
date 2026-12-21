@@ -208,7 +208,6 @@ export function RuleEditor({
     : `${v.useGlobal ? '当前使用' : '全局配置'}:${g.webhook_method || 'POST'} ${g.webhook_url}${g.webhook_bearer_token_set ? ' · 已设置 Token' : ''}${
         g.webhook_url.startsWith('http://') ? ' · HTTP 明文' : ''
       }。修改全局配置会立即作用于所有使用它的规则。`
-  const headerNames = rule?.webhook_header_names ?? []
   const trigger = d.webhook_trigger === 'mapped'
 
   return (
@@ -545,37 +544,12 @@ export function RuleEditor({
                       <Textarea {...text('webhook_body')} rows={4} spellCheck={false} placeholder={'{"target":"https://host.example.com:#{port}"}'} />
                     </Field>
                   )}
-                  <div className="grid gap-2">
-                    <Field label="Bearer Token">
-                      <Input
-                        {...text('webhook_bearer_token')}
-                        type="password"
-                        autoComplete="new-password"
-                        maxLength={2055}
-                        placeholder={rule?.webhook_bearer_token_set ? '已设置,留空保留' : '可选'}
-                      />
-                    </Field>
-                    {rule?.webhook_bearer_token_set && (
-                      <Check checked={d.webhook_clear_token} onChange={(x) => set('webhook_clear_token', x)}>
-                        清除已保存的 Token
-                      </Check>
-                    )}
-                  </div>
-                  <div className="grid gap-2">
-                    <Field
-                      label="自定义请求头"
-                      hint={
-                        headerNames.length ? `已设置 ${headerNames.join('、')}。留空保留,新输入会替换现有请求头。` : '也可直接填写 Authorization: Bearer …。'
-                      }
-                    >
-                      <Textarea {...text('webhook_headers')} rows={2} spellCheck={false} placeholder="每行一个,例如 Content-Type: application/json" />
-                    </Field>
-                    {headerNames.length > 0 && (
-                      <Check checked={d.webhook_clear_headers} onChange={(x) => set('webhook_clear_headers', x)}>
-                        清除已保存的请求头
-                      </Check>
-                    )}
-                  </div>
+                  <Field label="Bearer Token">
+                    <Input {...text('webhook_bearer_token')} autoComplete="off" spellCheck={false} maxLength={2055} placeholder="可选" />
+                  </Field>
+                  <Field label="自定义请求头" hint="每行一个「名称: 值」,也可直接填写 Authorization: Bearer …。清空即删除。">
+                    <Textarea {...text('webhook_headers')} rows={2} spellCheck={false} placeholder="例如 Content-Type: application/json" />
+                  </Field>
                 </Section>
                 <Section title="响应与重试">
                   <Row>
@@ -613,10 +587,43 @@ export function RuleEditor({
                     <Input {...text('webhook_success_statuses')} maxLength={120} placeholder="默认 2xx,例如 200,204" />
                   </Field>
                   {v.matchBody && (
-                    <Field label="成功响应关键字" hint="填写后,响应状态码符合要求且响应体包含该字符串时才算成功。匹配区分大小写。">
-                      <Input {...text('webhook_success_contains')} maxLength={1024} placeholder="例如 success" />
+                    <Field
+                      label="成功响应关键字"
+                      hint={
+                        <>
+                          填写后,响应状态码符合要求且响应体包含该字符串时才算成功,区分大小写。注意 <Code>{'"success":false'}</Code> 也包含 success,
+                          建议写完整的键值,如 <Code>{'"state":"success"'}</Code>。
+                        </>
+                      }
+                    >
+                      <Input {...text('webhook_success_contains')} maxLength={1024} placeholder={'例如 "state":"success"'} />
                     </Field>
                   )}
+                </Section>
+                <Section title="回读校验">
+                  <p className="text-xs text-text-muted">
+                    接收方返回成功不代表已经生效(并发写入互相覆盖、缓存、最终一致的存储都会让它仍返回旧地址)。填写后,每次发送成功会读取回读地址确认已是当前地址,
+                    最多等约 2 分钟;仍不一致就重新发送,共 3 轮。之后每 10 分钟再回读一次,发现被改回旧地址会重新发送。
+                  </p>
+                  <Field
+                    label="回读地址"
+                    hint={
+                      <>对外提供地址的公开 URL,例如跳转链接或纯文本地址接口。用 GET 读取、不跟随跳转(检查 Location 和响应内容)、不携带上面的 Token 和请求头。</>
+                    }
+                  >
+                    <Input {...text('webhook_check_url')} maxLength={4096} spellCheck={false} placeholder="例如 https://go.example.com/home" />
+                  </Field>
+                  <Field
+                    label="期望包含"
+                    hint={
+                      <>
+                        回读内容须包含的文字,可用 <Code>#{'{port}'}</Code>、<Code>#{'{ip}'}</Code>、<Code>#{'{address}'}</Code>。例如目标是域名加端口时填{' '}
+                        <Code>:#{'{port}'}</Code>。
+                      </>
+                    }
+                  >
+                    <Input {...text('webhook_check_contains')} maxLength={1024} spellCheck={false} placeholder=":#{port}" />
+                  </Field>
                 </Section>
               </div>
             )}

@@ -40,23 +40,31 @@ type PublicRule struct {
 }
 
 type Status struct {
-	Phase        string `json:"phase"`
-	Local        string `json:"local,omitempty"`
-	Mapped       string `json:"mapped,omitempty"`
-	Network      string `json:"network,omitempty"`
-	Keepalive    string `json:"keepalive,omitempty"`
-	Observer     string `json:"observer,omitempty"`
-	Gateway      string `json:"gateway,omitempty"`
-	UPnP         string `json:"upnp,omitempty"`
-	Verification string `json:"verification,omitempty"`
-	HTTPSURL     string `json:"https_url,omitempty"`
-	Webhook      string `json:"webhook,omitempty"`
+	Phase     string `json:"phase"`
+	Local     string `json:"local,omitempty"`
+	Mapped    string `json:"mapped,omitempty"`
+	Network   string `json:"network,omitempty"`
+	Keepalive string `json:"keepalive,omitempty"`
+	Observer  string `json:"observer,omitempty"`
+	Gateway   string `json:"gateway,omitempty"`
+	UPnP      string `json:"upnp,omitempty"`
+	// UPnPState：confirmed（路由器回读确认）、unconfirmed（路由器不支持回读，只能以添加成功为准）、failed。
+	UPnPState string `json:"upnp_state,omitempty"`
+	// UPnPExternal 是路由器报告的外网地址；UPnPDoubleNAT 表示它本身是内网/运营商 NAT 地址。
+	UPnPExternal  string `json:"upnp_external,omitempty"`
+	UPnPDoubleNAT bool   `json:"upnp_double_nat,omitempty"`
+	Verification  string `json:"verification,omitempty"`
+	HTTPSURL      string `json:"https_url,omitempty"`
+	Webhook       string `json:"webhook,omitempty"`
 	// 以下是 Webhook 投递的结构化状态，映射变化时**不清空**：界面据此判断外部是否已拿到当前地址。
 	// WebhookState：sending（发送或重试中）、ok（最近一次成功）、failed（最近一次失败）。
 	WebhookState string `json:"webhook_state,omitempty"`
 	// WebhookSent 是最近一次成功送达的地址（host:port）及时间。
 	WebhookSent   string    `json:"webhook_sent,omitempty"`
 	WebhookSentAt time.Time `json:"webhook_sent_at,omitzero"`
+	// WebhookChecked 是回读校验确认接收方已生效的地址及时间（配置了回读地址时才有）。
+	WebhookChecked   string    `json:"webhook_checked,omitempty"`
+	WebhookCheckedAt time.Time `json:"webhook_checked_at,omitzero"`
 	// WebhookError 是最近一次失败的原因及时间；之后成功也保留，便于排查偶发失败。
 	WebhookError   string    `json:"webhook_error,omitempty"`
 	WebhookErrorAt time.Time `json:"webhook_error_at,omitzero"`
@@ -94,6 +102,7 @@ type Manager struct {
 	verifyEndpoint func(context.Context, Rule, string, netip.AddrPort) (publish.Update, error)
 	sendUpdate     func(context.Context, string, string, publish.Update) error
 	sendWebhook    func(context.Context, publish.Webhook, publish.Update) error
+	checkWebhook   func(context.Context, publish.Webhook, publish.Update) (publish.CheckResult, error)
 	interfaces     func() []Interface
 	defaultAddr    func() (netip.Addr, error)
 }
@@ -146,7 +155,6 @@ func snapshot(e *entry) View {
 		}
 		slices.Sort(public.WebhookHeaderNames)
 	}
-	public.WebhookBearerToken, public.WebhookHeaders = nil, nil
 	view := View{public, e.status, e.traffic.Snapshot()}
 	view.Rule.STUNServers = append([]string{}, rule.STUNServers...)
 	return view

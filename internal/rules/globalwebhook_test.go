@@ -14,7 +14,7 @@ import (
 	"starpanel/internal/publish"
 )
 
-func TestGlobalWebhookSharedByRulesAndCredentialsStayHidden(t *testing.T) {
+func TestGlobalWebhookSharedByRulesAndCredentialsVisible(t *testing.T) {
 	var current atomic.Value
 	current.Store(netip.MustParseAddrPort("198.51.100.10:32001"))
 	server := mockMappingServer(t, &current)
@@ -53,8 +53,8 @@ func TestGlobalWebhookSharedByRulesAndCredentialsStayHidden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := json.Marshal(view); strings.Contains(string(data), token) || !view.WebhookBearerTokenSet {
-		t.Fatalf("global Webhook view leaks credentials or lacks metadata: %s", data)
+	if data, _ := json.Marshal(view); !strings.Contains(string(data), token) || !view.WebhookBearerTokenSet {
+		t.Fatalf("global Webhook view must show credentials with metadata: %s", data)
 	}
 	if data, _ := os.ReadFile(path + ".webhook.json"); !strings.Contains(string(data), token) {
 		t.Fatal("global Webhook credentials were not persisted")

@@ -16,6 +16,11 @@ export interface WebhookFields {
   webhook_retry_strategy?: string
   webhook_success_statuses?: string
   webhook_success_contains?: string
+  webhook_bearer_token?: string
+  webhook_headers?: Record<string, string>
+  /** 回读校验:发送成功后读取此地址,确认接收方对外已是当前地址 */
+  webhook_check_url?: string
+  webhook_check_contains?: string
   webhook_bearer_token_set?: boolean
   webhook_header_names?: string[]
 }
@@ -58,14 +63,22 @@ export interface RuleStatus {
   observer?: string
   gateway?: string
   upnp?: string
+  /** confirmed:路由器回读确认;unconfirmed:路由器不支持回读;failed */
+  upnp_state?: string
+  /** 路由器报告的外网地址;upnp_double_nat 表示它是内网地址(上游还有一层 NAT) */
+  upnp_external?: string
+  upnp_double_nat?: boolean
   verification?: string
   https_url?: string
   webhook?: string
-  /** sending / ok / failed:最近一次投递的结果 */
+  /** sending / checking(回读确认中) / ok / failed:最近一次投递的结果 */
   webhook_state?: string
   /** 最近一次成功送达的地址(host:port)与时间;映射变化时不清空 */
   webhook_sent?: string
   webhook_sent_at?: string
+  /** 回读校验确认接收方已生效的地址与时间 */
+  webhook_checked?: string
+  webhook_checked_at?: string
   webhook_error?: string
   webhook_error_at?: string
   error?: string
@@ -233,20 +246,27 @@ export function webhookView({ rule, status: s }: RuleEntry, global: WebhookField
     return { label: '未配置', tone: 'neutral', summary: '未配置 Webhook:映射地址变化时外部不会收到通知。', lines: [] }
   if (!rule.enabled) return { label: '已停用', tone: 'neutral', summary: '规则已停用,不会发送 Webhook。', lines: [] }
   const trigger = rule.webhook_global ? global.webhook_trigger : rule.webhook_trigger
+  const checkURL = rule.webhook_global ? global.webhook_check_url : rule.webhook_check_url
   const waitFor = trigger === 'mapped' ? '获得映射后发送' : '公网验证通过后发送'
   const mapped = s?.mapped
   const sent = s?.webhook_sent
   let view: Omit<WebhookView, 'lines'>
+  const checked = !!mapped && s?.webhook_checked === mapped
   if (s?.webhook_state === 'sending') view = { label: '发送中', tone: 'accent', summary: s.webhook || '正在发送 Webhook' }
+  else if (s?.webhook_state === 'checking') view = { label: '回读确认中', tone: 'accent', summary: s.webhook || '已发送,正在回读确认接收方已生效' }
   else if (s?.webhook_state === 'failed')
     view = { label: '发送失败', tone: 'danger', summary: sent ? `外部仍是旧地址 ${sent},当前映射未送达。` : '外部还没有收到任何地址。' }
-  else if (mapped && sent === mapped) view = { label: '已同步', tone: 'success', summary: '外部已收到当前映射地址。' }
+  else if (mapped && sent === mapped)
+    view = checked
+      ? { label: '已确认', tone: 'success', summary: '外部已收到当前映射地址,并已回读确认生效。' }
+      : { label: '已同步', tone: 'success', summary: checkURL ? '外部已收到当前映射地址。' : '外部已收到当前映射地址(未配置回读校验,只确认接收方返回成功)。' }
   else if (mapped) view = { label: '未同步', tone: 'warning', summary: `${sent ? `外部仍是旧地址 ${sent}` : '外部尚未收到地址'},${waitFor}。` }
   else view = { label: '等待映射', tone: 'neutral', summary: '尚未取得 STUN 映射,取得后发送。' }
   const lines: [string, string][] = [
     ['当前映射', mapped || '—'],
     ['外部已知', sent ? `${sent}(${formatClock(s?.webhook_sent_at)})` : '—'],
   ]
+  if (checkURL) lines.push(['回读确认', s?.webhook_checked ? `${s.webhook_checked}(${formatClock(s.webhook_checked_at)})` : '—'])
   if (s?.webhook_error) lines.push(['最近失败', `${formatClock(s.webhook_error_at)} ${s.webhook_error}`])
   lines.push(['发送时机', waitFor], ['配置', rule.webhook_global ? '使用全局 Webhook' : '本规则单独配置'])
   return { ...view, lines }
@@ -260,6 +280,7 @@ export function statusLines({ rule, status: s }: RuleEntry): [string, string][] 
     ['保活', s?.keepalive],
     ['网关', s?.gateway],
     ['UPnP', s?.upnp],
+    ['路由器外网', s?.upnp_external ? `${s.upnp_external}${s.upnp_double_nat ? '(内网地址:双层 NAT,外层靠上游设备映射)' : ''}` : undefined],
     ['最近检测', formatClock(s?.checked_at)],
   ]
   return lines.filter((l): l is [string, string] => !!l[1])
@@ -304,15 +325,15 @@ export interface Draft {
   webhook_trigger: string
   webhook_body: string
   webhook_bearer_token: string
-  webhook_clear_token: boolean
   webhook_headers: string
-  webhook_clear_headers: boolean
   webhook_timeout_seconds: string
   webhook_retries: string
   webhook_retry_interval_seconds: string
   webhook_retry_strategy: string
   webhook_success_statuses: string
   webhook_success_contains: string
+  webhook_check_url: string
+  webhook_check_contains: string
   script: string
 }
 
@@ -322,16 +343,16 @@ export function webhookDraft(w: Partial<WebhookFields> | undefined, verifyURL?: 
     webhook_method: w?.webhook_url ? (w.webhook_method ?? '') : 'POST',
     webhook_trigger: w?.webhook_trigger || (verifyURL ? 'verified' : 'mapped'),
     webhook_body: w?.webhook_body ?? '',
-    webhook_bearer_token: '',
-    webhook_clear_token: false,
-    webhook_headers: '',
-    webhook_clear_headers: false,
+    webhook_bearer_token: w?.webhook_bearer_token ?? '',
+    webhook_headers: formatHeaders(w?.webhook_headers),
     webhook_timeout_seconds: String(w?.webhook_timeout_seconds || 8),
     webhook_retries: String(w?.webhook_retries || 0),
     webhook_retry_interval_seconds: String(w?.webhook_retry_interval_seconds || 5),
     webhook_retry_strategy: w?.webhook_retry_strategy || 'fixed',
     webhook_success_statuses: w?.webhook_success_statuses ?? '',
     webhook_success_contains: w?.webhook_success_contains ?? '',
+    webhook_check_url: w?.webhook_check_url ?? '',
+    webhook_check_contains: w?.webhook_check_contains ?? '',
   }
 }
 
@@ -448,6 +469,13 @@ const SAMPLE: Record<string, string> = {
   event: 'tcp_mapping_observed',
 }
 
+/** 请求头对象 → 编辑框文本(每行「名称: 值」) */
+export function formatHeaders(headers: Record<string, string> | undefined): string {
+  return Object.entries(headers ?? {})
+    .map(([name, value]) => `${name}: ${value}`)
+    .join('\n')
+}
+
 export function parseHeaders(text: string): Record<string, string> {
   const headers: Record<string, string> = {}
   const names = new Set<string>()
@@ -500,10 +528,18 @@ export function readWebhook(
     out.webhook_retry_interval_seconds = Number(d.webhook_retry_interval_seconds)
     out.webhook_retry_strategy = d.webhook_retry_strategy
   }
-  const bearer = d.webhook_bearer_token.trim().replace(/^Bearer\s+/i, '')
-  if (bearer || d.webhook_clear_token) out.webhook_bearer_token = bearer
-  const headerText = d.webhook_headers.trim()
-  if (headerText || d.webhook_clear_headers) out.webhook_headers = parseHeaders(headerText)
+  // 令牌和请求头随规则明文返回、预先填入:清空即表示删除
+  out.webhook_bearer_token = d.webhook_bearer_token.trim().replace(/^Bearer\s+/i, '')
+  out.webhook_headers = parseHeaders(d.webhook_headers.trim())
+  const checkURL = d.webhook_check_url.trim()
+  const checkContains = d.webhook_check_contains.trim()
+  if (checkURL || checkContains) {
+    const filled = checkURL.replace(/#\{([a-z_]+)\}/g, (ph, key: string) => SAMPLE[key] ?? ph)
+    if (!webhookEndpoint(filled)) throw new DraftError('回读地址须为有效的 HTTP 或 HTTPS URL。', 'webhook')
+    if (!checkContains.includes('#{')) throw new DraftError('回读期望内容须包含 #{port}、#{ip} 或 #{address} 等变量。', 'webhook')
+  }
+  out.webhook_check_url = checkURL
+  out.webhook_check_contains = checkContains
 }
 
 /** 草稿 → 提交给后端的规则 JSON;不合法时抛出 DraftError(带所在分页)。 */

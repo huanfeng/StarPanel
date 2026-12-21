@@ -19,16 +19,23 @@ const description = `<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:devi
 </service></serviceList></device></deviceList></device></deviceList></device></root>`
 
 type fakeIGD struct {
-	mu        sync.Mutex
-	calls     []string
-	only725   bool
-	conflict  bool
-	server    *httptest.Server
-	callsSeen chan string
+	mu       sync.Mutex
+	calls    []string
+	only725  bool
+	conflict bool
+	// 回读相关：noReadback 模拟不支持 GetSpecificPortMappingEntry 的路由器，
+	// forget 模拟添加后立刻丢掉映射，redirect 让回读结果指向别的主机。
+	noReadback bool
+	forget     bool
+	redirect   string
+	externalIP string
+	mapped     map[string]string
+	server     *httptest.Server
+	callsSeen  chan string
 }
 
 func newFakeIGD(t *testing.T) *fakeIGD {
-	f := &fakeIGD{callsSeen: make(chan string, 32)}
+	f := &fakeIGD{callsSeen: make(chan string, 32), mapped: map[string]string{}, externalIP: "192.168.0.2"}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/desc.xml" {
 			_, _ = io.WriteString(w, description)
@@ -39,6 +46,34 @@ func newFakeIGD(t *testing.T) *fakeIGD {
 		action := strings.Trim(r.Header.Get("SOAPAction"), `"`)
 		action = action[strings.Index(action, "#")+1:]
 		record := action
+		key := between(body, "<NewExternalPort>", "</NewExternalPort>") + "/" + between(body, "<NewProtocol>", "</NewProtocol>")
+		f.mu.Lock()
+		noReadback, forget, redirect, externalIP := f.noReadback, f.forget, f.redirect, f.externalIP
+		target, found := f.mapped[key]
+		f.mu.Unlock()
+		switch action {
+		case "GetExternalIPAddress":
+			_, _ = io.WriteString(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetExternalIPAddressResponse xmlns:u="urn:schemas-upnp-org:service:WANIPConnection:1"><NewExternalIPAddress>`+externalIP+`</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>`)
+			return
+		case "GetSpecificPortMappingEntry":
+			code := ""
+			if noReadback {
+				code = "401"
+			} else if !found || forget {
+				code = "714"
+			}
+			if code != "" {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>`+code+`</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>`)
+				return
+			}
+			if redirect != "" {
+				target = redirect
+			}
+			host, port, _ := strings.Cut(target, ":")
+			_, _ = io.WriteString(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetSpecificPortMappingEntryResponse xmlns:u="urn:schemas-upnp-org:service:WANIPConnection:1"><NewInternalPort>`+port+`</NewInternalPort><NewInternalClient>`+host+`</NewInternalClient><NewEnabled>1</NewEnabled></u:GetSpecificPortMappingEntryResponse></s:Body></s:Envelope>`)
+			return
+		}
 		if action == "AddPortMapping" {
 			lease := between(body, "<NewLeaseDuration>", "</NewLeaseDuration>")
 			record += " lease=" + lease + " client=" + between(body, "<NewInternalClient>", "</NewInternalClient>") +
@@ -56,6 +91,11 @@ func newFakeIGD(t *testing.T) *fakeIGD {
 				f.seen(record + " fault=" + code)
 				return
 			}
+		}
+		if action == "AddPortMapping" {
+			f.mu.Lock()
+			f.mapped[key] = between(body, "<NewInternalClient>", "</NewInternalClient>") + ":" + between(body, "<NewInternalPort>", "</NewInternalPort>")
+			f.mu.Unlock()
 		}
 		f.seen(record)
 	}))
@@ -96,16 +136,16 @@ func (f *fakeIGD) locator() locator {
 
 func TestLeaseAddsMappingAndDeletesOnClose(t *testing.T) {
 	f := newFakeIGD(t)
-	reports := make(chan error, 8)
+	reports := make(chan Report, 8)
 	lease, err := start(t.Context(), Options{Source: netip.MustParseAddr("192.168.1.10"), Protocol: "tcp", Port: 15400},
-		f.locator(), func(err error) { reports <- err })
+		f.locator(), func(r Report) { reports <- r })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := next(t, f.callsSeen); got != "AddPortMapping lease=600 client=192.168.1.10 port=15400 iport=15400 proto=TCP" {
 		t.Fatalf("unexpected call %q", got)
 	}
-	if err := <-reports; err != nil {
+	if r := <-reports; r.Err != nil || !r.Confirmed || !r.DoubleNAT() {
 		t.Fatal(err)
 	}
 	lease.Close()
@@ -117,9 +157,9 @@ func TestLeaseAddsMappingAndDeletesOnClose(t *testing.T) {
 func TestPermanentLeaseFallbackAndConflictMessage(t *testing.T) {
 	f := newFakeIGD(t)
 	f.only725 = true
-	reports := make(chan error, 8)
+	reports := make(chan Report, 8)
 	lease, err := start(t.Context(), Options{Source: netip.MustParseAddr("192.168.1.10"), Protocol: "udp", Port: 3000},
-		f.locator(), func(err error) { reports <- err })
+		f.locator(), func(r Report) { reports <- r })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,20 +169,20 @@ func TestPermanentLeaseFallbackAndConflictMessage(t *testing.T) {
 	if got := next(t, f.callsSeen); !strings.Contains(got, "lease=0") || !strings.Contains(got, "proto=UDP") {
 		t.Fatalf("no permanent fallback: %q", got)
 	}
-	if err := <-reports; err != nil {
+	if r := <-reports; r.Err != nil || !r.Confirmed || !r.DoubleNAT() {
 		t.Fatalf("fallback should succeed: %v", err)
 	}
 	lease.Close()
 
 	g := newFakeIGD(t)
 	g.conflict = true
-	reports = make(chan error, 8)
+	reports = make(chan Report, 8)
 	lease, err = start(t.Context(), Options{Source: netip.MustParseAddr("192.168.1.10"), Protocol: "tcp", Port: 80},
-		g.locator(), func(err error) { reports <- err })
+		g.locator(), func(r Report) { reports <- r })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := <-reports; err == nil || !strings.Contains(err.Error(), "已被其他设备占用") {
+	if r := <-reports; r.Err == nil || !strings.Contains(r.Err.Error(), "已被其他设备占用") {
 		t.Fatalf("conflict error = %v", err)
 	}
 	lease.Close()
@@ -206,9 +246,9 @@ func TestInternalTargetForBindOnly(t *testing.T) {
 func TestConflictDoesNotDeleteOthersMapping(t *testing.T) {
 	g := newFakeIGD(t)
 	g.conflict = true
-	reports := make(chan error, 8)
+	reports := make(chan Report, 8)
 	lease, err := start(t.Context(), Options{Source: netip.MustParseAddr("192.168.1.10"), Protocol: "tcp", Port: 80},
-		g.locator(), func(err error) { reports <- err })
+		g.locator(), func(r Report) { reports <- r })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,5 +272,43 @@ func TestDescribeRejectsForeignControlURL(t *testing.T) {
 			t.Errorf("%s 应被拒绝", name)
 		}
 		server.Close()
+	}
+}
+
+func TestReadbackConfirmsMapping(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*fakeIGD)
+		check func(Report) bool
+	}{
+		{"unsupported", func(f *fakeIGD) { f.noReadback = true; f.externalIP = "203.0.113.9" },
+			func(r Report) bool { return r.Err == nil && r.Unconfirmed && !r.Confirmed && !r.DoubleNAT() }},
+		{"forgotten", func(f *fakeIGD) { f.forget = true },
+			func(r Report) bool { return r.Err != nil && strings.Contains(r.Err.Error(), "查不到") }},
+		{"elsewhere", func(f *fakeIGD) { f.redirect = "192.168.1.99:15400" },
+			func(r Report) bool { return r.Err != nil && strings.Contains(r.Err.Error(), "192.168.1.99:15400") }},
+		{"cgnat", func(f *fakeIGD) { f.externalIP = "100.72.1.2" },
+			func(r Report) bool { return r.Err == nil && r.Confirmed && r.DoubleNAT() }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeIGD(t)
+			c.setup(f)
+			reports := make(chan Report, 8)
+			lease, err := start(context.Background(), Options{Source: netip.MustParseAddr("192.168.1.10"), Protocol: "tcp", Port: 15400},
+				f.locator(), func(r Report) { reports <- r })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lease.Close()
+			select {
+			case r := <-reports:
+				if !c.check(r) {
+					t.Fatalf("unexpected report %+v", r)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("no report")
+			}
+		})
 	}
 }
