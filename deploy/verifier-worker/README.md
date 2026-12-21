@@ -15,15 +15,22 @@ cd deploy/verifier-worker
 pnpm install
 pnpm wrangler login                  # 首次使用时登录 Cloudflare
 pnpm wrangler secret put VERIFY_KEY  # 粘贴与 StarPanel 相同的 NAT_TRAVERSE_KEY
-pnpm run deploy                      # 输出 https://starpanel-verifier.<子域>.workers.dev
+pnpm run deploy -- --domain verify.example.com   # 绑定自己在 Cloudflare 上的域名
 ```
 
-生成密钥可用 `openssl rand -hex 32`。部署后打开 `https://starpanel-verifier.<子域>.workers.dev/health`，应返回 `StarPanel verifier (TCP)`。
+生成密钥可用 `openssl rand -hex 32`。部署后打开 `https://verify.example.com/health`，应返回 `StarPanel verifier (TCP)`。
+
+**在国内使用必须绑定自定义域名**：国内网络访问 `*.workers.dev` 常被重置连接，StarPanel 会连不上验证服务。
+`--domain` 会在该域名的 Cloudflare 区域里自动建 DNS 记录和证书；之后重新部署也要带上同一个 `--domain`。
+域名只在命令行传入，不写进 `wrangler.toml`。
+
+验证服务按请求的来源 IP 判断，StarPanel 固定用 IPv4 访问它；手动用 curl 测试时也要加 `-4`，否则走 IPv6 出口会返回
+`probe requires the same direct public source address`。
 
 ## StarPanel 配置
 
 1. 在 StarPanel 的环境变量里设置同一个 `NAT_TRAVERSE_KEY`（Docker 部署写进 `.env`），重启生效。
-2. 在 STUN 规则的「网络与验证」页，「公网验证服务」填 `https://starpanel-verifier.<子域>.workers.dev/verify`
+2. 在 STUN 规则的「网络与验证」页，「公网验证服务」填 `https://verify.example.com/verify`
    （StarPanel 会请求其下的 `/verify/reachability`）。TCP 规则不填「公开 HTTPS 域名」时即做 TCP 握手验证。
 3. 「Webhook」页的触发条件选「通过公网验证」。
 
