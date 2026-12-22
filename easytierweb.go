@@ -147,7 +147,7 @@ func (a *webApp) easytierRoutes(mux *http.ServeMux) {
 		return m.Status(r.Context(), r.PathValue("id"))
 	}))
 	mux.HandleFunc("GET /api/easytier/configs/{id}/logs", a.easytierHandler(func(m *manager, _ http.ResponseWriter, r *http.Request) (any, error) {
-		events, err := m.Logs(r.PathValue("id"))
+		events, err := m.Logs(r.Context(), r.PathValue("id"))
 		return map[string]any{"events": events}, err
 	}))
 }

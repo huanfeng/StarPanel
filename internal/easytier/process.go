@@ -58,6 +58,7 @@ type process struct {
 	binDir  string
 	config  string
 	secrets []string
+	verify  func() error // 每次启动前检查程序，可为 nil
 	cancel  context.CancelFunc
 	done    chan struct{}
 
@@ -74,9 +75,9 @@ func failedProcess(err error) *process {
 	return p
 }
 
-func startProcess(ctx context.Context, binDir, config string, secrets []string) *process {
+func startProcess(ctx context.Context, binDir, config string, secrets []string, verify func() error) *process {
 	ctx, cancel := context.WithCancel(ctx)
-	p := &process{binDir: binDir, config: config, secrets: secrets, cancel: cancel, done: make(chan struct{}),
+	p := &process{binDir: binDir, config: config, secrets: secrets, verify: verify, cancel: cancel, done: make(chan struct{}),
 		status: RunStatus{State: StateStarting, Since: time.Now()}}
 	go p.supervise(ctx)
 	return p
@@ -93,10 +94,10 @@ func (p *process) snapshot() (RunStatus, string) {
 	return p.status, p.rpc
 }
 
-func (p *process) events() []Event {
+func (p *process) events(context.Context) ([]Event, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]Event{}, p.logs...)
+	return append([]Event{}, p.logs...), nil
 }
 
 func (p *process) setState(state, message string) {
@@ -172,6 +173,11 @@ func (p *process) supervise(ctx context.Context) {
 }
 
 func (p *process) runOnce(ctx context.Context) error {
+	if p.verify != nil {
+		if err := p.verify(); err != nil {
+			return err
+		}
+	}
 	rpc, err := freeLoopbackPort()
 	if err != nil {
 		return err

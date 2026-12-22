@@ -6,6 +6,7 @@
 #   STARPANEL_LISTEN      管理界面监听地址，默认「本机内网 IP:8789」；须是具体 IP，非 127.0.0.1 时使用自签名 HTTPS
 #   STARPANEL_ADMIN_USER  初始管理员账号，默认 admin
 #   STARPANEL_VERSION     镜像版本，默认 latest
+#   STARPANEL_NET         设为 1 启用 starpanel-net 容器，让 EasyTier 可以创建虚拟网卡；设为 0 停用
 #   STARPANEL_REF         下载 compose.yaml 所用的 Git 分支或标签，默认 main
 # 重复执行即升级：更新 compose.yaml 与镜像，保留已有的 .env、初始密码和数据卷。
 set -euo pipefail
@@ -66,6 +67,20 @@ else
     "$listen" "${STARPANEL_ADMIN_USER:-admin}" "${STARPANEL_VERSION:-latest}" | run tee .env >/dev/null
   run chmod 0600 .env
 fi
+
+case "${STARPANEL_NET:-}" in
+  1)
+    [ -c /dev/net/tun ] || die "宿主机没有 /dev/net/tun，无法创建虚拟网卡。可先执行 modprobe tun；宿主机是 LXC 时，需在外层 Proxmox 中为它添加该设备。"
+    run sed -i '/^COMPOSE_PROFILES=/d' .env
+    echo 'COMPOSE_PROFILES=net' | run tee -a .env >/dev/null
+    say "已启用虚拟网卡容器 starpanel-net"
+    ;;
+  0)
+    run docker compose --profile net rm -sf starpanel-net
+    run sed -i '/^COMPOSE_PROFILES=/d' .env
+    say "已停用虚拟网卡容器 starpanel-net"
+    ;;
+esac
 
 new_password=
 if [ -s .secrets/admin_password ]; then

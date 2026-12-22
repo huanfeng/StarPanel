@@ -113,7 +113,28 @@ services:
 - **导出**：可导出 TOML 或内嵌配置的 `compose.yaml`，默认隐藏网络密钥。只管理和导出配置时不需要安装程序。
 - **在本机运行**：先在「程序」标签安装官方程序，可以选择[下载代理](#下载代理)、填写镜像或上传安装包，安装前核对 SHA-256。异常退出会自动重启，StarPanel 重启后自动恢复。管理端口固定只监听本机。
 
-默认的 Docker 部署没有创建虚拟网卡的权限，只能以「免虚拟网卡」方式运行：其他节点可以访问本机和共享网段，本机访问对方需要配置端口转发。两地内网互通需要虚拟网卡，目前请导出配置后在有权限的主机上运行。
+默认的 Docker 部署没有创建虚拟网卡的权限，只能以「免虚拟网卡」方式运行：其他节点可以访问本机和共享网段，本机访问对方需要配置端口转发。
+
+### 虚拟网卡
+
+本机要直接访问虚拟网络，或让两地内网互通，需要启用独立的 `starpanel-net` 容器：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/huanfeng/StarPanel/main/scripts/install.sh | STARPANEL_NET=1 bash
+```
+
+手动部署时，在 `.env` 中加入 `COMPOSE_PROFILES=net`，再执行 `docker compose up -d`。宿主机须有 `/dev/net/tun`；宿主机是 Proxmox 的 LXC 时，在 CT 的「资源 › 添加 › 设备直通」中填写该路径。
+
+- `starpanel-net` 以 root 运行，但只有 `NET_ADMIN` 和 `NET_RAW` 权限。它只运行哈希匹配的官方程序，不开放端口，也读不到 StarPanel 的数据。管理界面仍以非 root、无额外权限的方式运行。
+- 只重启管理界面时组网不会中断。更新镜像会重建两个容器，组网会短暂断开并自动恢复。关闭 EasyTier 功能会停止组网。
+- **让内网其他设备也能访问对方网段**：在路由器上添加静态路由，目标为对方网段，下一跳为本机。Docker 默认禁止转发，还需在宿主机上放行（`eth0` 换成实际的内网网卡，并在配置源码的 `[flags]` 中固定 `dev_name = "tun0"`）：
+
+```bash
+iptables -I DOCKER-USER -i tun0 -o eth0 -j ACCEPT
+iptables -I DOCKER-USER -i eth0 -o tun0 -j ACCEPT
+```
+
+这两条规则在宿主机重启后会丢失，需要加入开机脚本。共享网段不要与对方的内网网段重复，否则路由会冲突。
 
 配置（含网络密钥）保存在规则文件旁的 `rules.json.easytier.json`，权限为 0600；程序和运行文件在 `rules.json.easytier/`。
 

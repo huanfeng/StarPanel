@@ -122,7 +122,9 @@ type webApp struct {
 	acme     *acme.Manager
 	easytier *easytier.Manager
 	outbound *outbound.Store
-	started  time.Time
+	// netSocket 是 starpanel-net 的 Unix socket 路径，由它创建虚拟网卡。
+	netSocket string
+	started   time.Time
 	// stats 定时采样进程资源占用，供「运行状态」页使用。
 	stats        *sysstat.Sampler
 	tlsMode      string
@@ -150,6 +152,7 @@ func runWeb(ctx context.Context, args []string) error {
 	cert := flags.String("tls-cert", "", "management HTTPS certificate chain file")
 	keyFile := flags.String("tls-key", "", "management HTTPS private key file")
 	rulesFile := flags.String("rules-file", "", "persistent rule configuration file")
+	netSocket := flags.String("net-socket", defaultNetSocket, "Unix socket of the starpanel-net container that creates virtual network interfaces")
 	flags.StringVar(&cfg.network, "udp-network", "udp4", "UDP network, udp4 or udp6")
 	bind := flags.String("udp-bind", ":0", "reusable local UDP socket address")
 	servers := flags.String("stun", stun.DefaultServers, "comma-separated STUN host:port endpoints")
@@ -328,7 +331,7 @@ func runWeb(ctx context.Context, args []string) error {
 	}
 	app := &webApp{
 		ctx: jobCtx, cfg: cfg, socket: socket, host: listener.Addr().String(), csrf: csrf,
-		sent: make(map[string]publish.Update), stunSettings: settings, outbound: proxies,
+		sent: make(map[string]publish.Update), stunSettings: settings, outbound: proxies, netSocket: *netSocket,
 		adminAuth: auth, integration: integration, started: time.Now(), tlsMode: tlsMode,
 	}
 	if *publicURL != "" {

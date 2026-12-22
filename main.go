@@ -13,10 +13,13 @@ import (
 	"syscall"
 	"time"
 
+	"starpanel/internal/easytier"
 	"starpanel/internal/publish"
 	"starpanel/internal/punch"
 	"starpanel/internal/stun"
 )
+
+const defaultNetSocket = "/run/starpanel-net/agent.sock"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -38,6 +41,8 @@ func run(ctx context.Context, args []string) error {
 		return runRendezvous(ctx, args[1:])
 	case "verify":
 		return runVerifier(ctx, args[1:])
+	case "net":
+		return runNet(ctx, args[1:])
 	case "stun-tcp":
 		return runTCPSTUN(ctx, args[1:])
 	case "pair-code":
@@ -50,12 +55,25 @@ func run(ctx context.Context, args []string) error {
 		}
 		return err
 	case "-h", "--help", "help":
-		fmt.Println("StarPanel [web | rendezvous | stun-tcp | verify | pair-code]")
+		fmt.Println("StarPanel [web | net | rendezvous | stun-tcp | verify | pair-code]")
 		fmt.Println("Run a subcommand with -h for its flags.")
 		return nil
 	default:
 		return fmt.Errorf("unknown subcommand %q; use starpanel -h", args[0])
 	}
+}
+
+// runNet 是 starpanel-net 容器的入口：以 root 和 NET_ADMIN、NET_RAW 权限运行需要虚拟网卡的 EasyTier 配置。
+func runNet(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("net", flag.ContinueOnError)
+	socket := flags.String("socket", defaultNetSocket, "Unix socket shared with the web container")
+	dir := flags.String("dir", "/var/lib/starpanel-net", "directory for verified programs; must not be shared")
+	runDir := flags.String("run-dir", "/tmp/starpanel-net", "directory for runtime configuration containing secrets; use tmpfs")
+	uid := flags.Int("uid", 65532, "user ID of the web process allowed to connect")
+	if err := parseFlags(flags, args); err != nil {
+		return err
+	}
+	return easytier.ServeAgent(ctx, *socket, *dir, *runDir, *uid)
 }
 
 func runTCPSTUN(ctx context.Context, args []string) error {

@@ -101,9 +101,20 @@ type Options struct {
 	Dir  string // 程序与运行时文件目录
 	// Transport 按代理 ID 返回下载所用的 Transport，空 ID 表示不使用代理。
 	Transport func(proxy string) (http.RoundTripper, error)
+	// AgentSocket 是 starpanel-net 的 Unix socket。StarPanel 自身不能创建虚拟网卡时，由它运行相应配置。
+	AgentSocket string
+}
+
+// instance 是一份正在运行的配置：process 在本进程下运行，remoteNetwork 由 starpanel-net 运行。
+type instance interface {
+	stop()
+	snapshot() (RunStatus, string)
+	events(ctx context.Context) ([]Event, error)
+	network(ctx context.Context) (NetworkStatus, error)
 }
 
 type Manager struct {
+	parent context.Context
 	ctx    context.Context
 	cancel context.CancelFunc
 	opts   Options
@@ -113,16 +124,23 @@ type Manager struct {
 	opMu    sync.Mutex
 	mu      sync.Mutex
 	saved   persisted
-	running map[string]*process
+	running map[string]instance
 	program Program
 	closed  bool
+
+	agent     *agentClient // 为 nil 时不使用 starpanel-net
+	agentMu   sync.Mutex   // 串行化与 starpanel-net 的同步
+	agentKick chan struct{}
 }
 
 func Open(ctx context.Context, opts Options) (*Manager, error) {
 	if opts.Transport == nil {
 		opts.Transport = func(string) (http.RoundTripper, error) { return http.DefaultTransport, nil }
 	}
-	m := &Manager{opts: opts, running: map[string]*process{}}
+	m := &Manager{parent: ctx, opts: opts, running: map[string]instance{}, agentKick: make(chan struct{}, 1)}
+	if opts.AgentSocket != "" && tunAvailable() != nil {
+		m.agent = newAgentClient(opts.AgentSocket)
+	}
 	data, err := os.ReadFile(opts.Path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -141,20 +159,28 @@ func Open(ctx context.Context, opts Options) (*Manager, error) {
 			m.launch(p)
 		}
 	}
+	if m.agent != nil {
+		m.jobs.Add(1)
+		go m.watchAgent()
+	}
 	return m, nil
 }
 
+// Close 停止所有配置。StarPanel 自身退出（例如升级）时，starpanel-net 中的组网继续运行；关闭功能时才停止它们。
 func (m *Manager) Close() {
+	exiting := m.parent.Err() != nil
 	m.cancel()
 	m.opMu.Lock()
 	m.mu.Lock()
 	m.closed = true
 	running := m.running
-	m.running = map[string]*process{}
+	m.running = map[string]instance{}
 	m.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, p := range running {
-		wg.Go(p.stop)
+		if _, remote := p.(*remoteNetwork); !remote || !exiting {
+			wg.Go(p.stop)
+		}
 	}
 	wg.Wait()
 	m.opMu.Unlock() // 安装收尾需要 opMu，必须先释放再等待
@@ -175,19 +201,31 @@ func (m *Manager) installed() bool {
 // ---- 程序安装 ----
 
 func (m *Manager) Program() Program {
+	tun := m.tunReady(m.ctx)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.program
 	p.Version, p.Mirror, p.Proxy = Version, m.saved.Mirror, m.saved.Proxy
+	if tun != nil {
+		p.TunError = tun.Error()
+	}
 	if a, err := currentAsset(); err != nil {
 		p.Unsupported = err.Error()
 	} else {
 		p.Asset, p.URL = a.name, downloadURL(p.Mirror, a)
 	}
-	if err := tunAvailable(); err != nil {
-		p.TunError = err.Error()
-	}
 	return p
+}
+
+// tunReady 检查能否运行需要虚拟网卡的配置。
+func (m *Manager) tunReady(ctx context.Context) error {
+	if m.agent == nil {
+		return tunAvailable()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	_, err := m.agent.ready(ctx)
+	return err
 }
 
 // SetDownload 保存下载镜像与代理。
@@ -496,8 +534,14 @@ func (m *Manager) SetEnabled(id string, on bool) (View, error) {
 		return View{}, err
 	}
 	if on {
-		if err := m.runnable(p); err != nil {
+		needsTun, err := m.runnable(p)
+		if err != nil {
 			return View{}, err
+		}
+		if needsTun {
+			if err := m.tunReady(m.ctx); err != nil {
+				return View{}, fmt.Errorf("%w。可在配置中开启「免虚拟网卡」，或导出后在其他主机上运行", err)
+			}
 		}
 	}
 	p.Enabled = on
@@ -582,43 +626,57 @@ func (m *Manager) runtimeFile(id string) string {
 	return filepath.Join(m.opts.Dir, "run", id+".toml")
 }
 
-// runnable 检查启动条件，避免进程反复崩溃却看不出原因。
-func (m *Manager) runnable(p profile) error {
+// runnable 检查启动条件，避免进程反复崩溃却看不出原因；同时返回是否需要虚拟网卡。
+func (m *Manager) runnable(p profile) (needsTun bool, err error) {
 	if _, err := currentAsset(); err != nil {
-		return err
+		return false, err
 	}
 	if !m.installed() {
-		return errors.New("尚未安装 EasyTier 程序，请先下载安装")
+		return false, errors.New("尚未安装 EasyTier 程序，请先下载安装")
 	}
 	doc, err := parseDocument(p.TOML)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := doc.validate(); err != nil {
-		return err
+		return false, err
 	}
-	if !doc.form().NoTun {
-		if err := tunAvailable(); err != nil {
-			return fmt.Errorf("%w。可在配置中开启「免虚拟网卡」，或导出后在其他主机上运行", err)
-		}
+	needsTun = !doc.form().NoTun
+	if needsTun && m.agent != nil && doc["file_logger"] != nil {
+		return false, errFileLogger
 	}
-	return nil
+	return needsTun, nil
 }
 
 func (m *Manager) launch(p profile) {
-	proc := func() *process {
-		if err := m.runnable(p); err != nil {
-			return failedProcess(err)
-		}
-		if err := writeFileAtomic(m.runtimeFile(p.ID), []byte(p.TOML)); err != nil {
-			return failedProcess(fmt.Errorf("写入运行配置失败: %w", err))
-		}
-		doc, _ := parseDocument(p.TOML)
-		return startProcess(m.ctx, m.binDir(), m.runtimeFile(p.ID), doc.secrets())
-	}()
+	proc := m.start(p)
 	m.mu.Lock()
 	m.running[p.ID] = proc
 	m.mu.Unlock()
+	if _, remote := proc.(*remoteNetwork); remote {
+		m.kickAgent()
+	}
+}
+
+func (m *Manager) start(p profile) instance {
+	needsTun, err := m.runnable(p)
+	if err != nil {
+		return failedProcess(err)
+	}
+	if needsTun && m.agent != nil {
+		// 不要求 starpanel-net 此刻可用：两个容器的启动先后不定，连上后会自动下发。
+		return &remoteNetwork{m: m, id: p.ID, toml: p.TOML, status: RunStatus{State: StateStarting, Since: time.Now()}}
+	}
+	if needsTun {
+		if err := tunAvailable(); err != nil {
+			return failedProcess(err)
+		}
+	}
+	if err := writeFileAtomic(m.runtimeFile(p.ID), []byte(p.TOML)); err != nil {
+		return failedProcess(fmt.Errorf("写入运行配置失败: %w", err))
+	}
+	doc, _ := parseDocument(p.TOML)
+	return startProcess(m.ctx, m.binDir(), m.runtimeFile(p.ID), doc.secrets(), nil)
 }
 
 func (m *Manager) halt(id string) {
@@ -631,7 +689,7 @@ func (m *Manager) halt(id string) {
 	}
 }
 
-func (m *Manager) Logs(id string) ([]Event, error) {
+func (m *Manager) Logs(ctx context.Context, id string) ([]Event, error) {
 	if _, err := m.find(id); err != nil {
 		return nil, err
 	}
@@ -641,7 +699,7 @@ func (m *Manager) Logs(id string) ([]Event, error) {
 	if proc == nil {
 		return []Event{}, nil
 	}
-	return proc.events(), nil
+	return proc.events(ctx)
 }
 
 // NetworkStatus 是 easytier-cli 返回的实时状态，字段沿用其 JSON 输出。
@@ -661,7 +719,11 @@ func (m *Manager) Status(ctx context.Context, id string) (NetworkStatus, error) 
 	if proc == nil {
 		return NetworkStatus{}, errRunning
 	}
-	state, rpc := proc.snapshot()
+	return proc.network(ctx)
+}
+
+func (p *process) network(ctx context.Context) (NetworkStatus, error) {
+	state, rpc := p.snapshot()
 	if state.State != StateRunning || rpc == "" {
 		return NetworkStatus{}, errRunning
 	}
@@ -675,7 +737,7 @@ func (m *Manager) Status(ctx context.Context, id string) (NetworkStatus, error) 
 		to   *json.RawMessage
 	}{{"peer", &out.Peers}, {"route", &out.Routes}, {"connector", &out.Connectors}} {
 		wg.Go(func() {
-			cmd := exec.CommandContext(ctx, filepath.Join(m.binDir(), cliName), "-p", rpc, "-o", "json", q.name)
+			cmd := exec.CommandContext(ctx, filepath.Join(p.binDir, cliName), "-p", rpc, "-o", "json", q.name)
 			cmd.Env, cmd.WaitDelay = cleanEnv(), time.Second
 			data, err := cmd.Output()
 			if err == nil && !json.Valid(data) {

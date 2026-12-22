@@ -2,6 +2,7 @@
 #   STARPANEL_LISTEN      管理界面监听地址，须是具体 IP；非 127.0.0.1 时自动启用 HTTPS（自签名证书）
 #   STARPANEL_ADMIN_USER  初始管理员账号（登录后可在「设置 › 账号」修改）
 #   STARPANEL_VERSION     镜像版本，如 1.0.0；默认 latest
+#   COMPOSE_PROFILES=net  启用 starpanel-net 容器，让 EasyTier 可以创建虚拟网卡；宿主机须有 /dev/net/tun
 # 初始密码放在 .secrets/admin_password。也可直接用 scripts/install.sh 一键生成这些文件。
 services:
   starpanel:
@@ -21,6 +22,33 @@ services:
       - admin_password
     volumes:
       - starpanel_data:/data
+      # 只用于连接 starpanel-net；没有启用时是空目录
+      - starpanel_net:/run/starpanel-net:ro
+
+  # 可选：创建虚拟网卡需要 root 和网络权限，因此与管理界面分开，只运行官方 EasyTier 程序，
+  # 不开放端口，也不能读取 StarPanel 的数据。
+  starpanel-net:
+    profiles: [net]
+    image: ghcr.io/huanfeng/starpanel:${STARPANEL_VERSION:-latest}
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    user: '0:0'
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    security_opt:
+      - no-new-privileges:true
+    devices:
+      - /dev/net/tun
+    command: [net]
+    tmpfs:
+      - /tmp
+    volumes:
+      - starpanel_net:/run/starpanel-net
+      - starpanel_net_bin:/var/lib/starpanel-net
 
 secrets:
   admin_password:
@@ -28,3 +56,5 @@ secrets:
 
 volumes:
   starpanel_data:
+  starpanel_net:
+  starpanel_net_bin:

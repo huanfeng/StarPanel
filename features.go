@@ -343,7 +343,7 @@ func (a *webApp) registerFeatures(ctx context.Context, ruleOpts rules.Options, b
 		return func() { swap(func() { a.acme = nil }); m.Close() }, nil
 	})
 	a.features.Register(featureEasyTier, func() (func(), error) {
-		m, err := easytier.Open(ctx, easytier.Options{Path: base + ".easytier.json", Dir: base + ".easytier", Transport: a.outbound.Transport})
+		m, err := easytier.Open(ctx, easytier.Options{Path: base + ".easytier.json", Dir: base + ".easytier", Transport: a.outbound.Transport, AgentSocket: a.netSocket})
 		if err != nil {
 			return nil, fmt.Errorf("load easytier: %w", err)
 		}

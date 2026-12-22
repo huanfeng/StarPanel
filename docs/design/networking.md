@@ -70,7 +70,15 @@ StarPanel 容器以非 root 用户运行并去掉全部 capability。实测：**
 | 免 TUN | 无，作为子进程运行 | 端口转发、SOCKS5、加入网络；其他节点可访问本机，不适合两地内网互通 |
 | 虚拟网卡 | 独立的 `starpanel-net` 容器 | 完整组网，本机可直接访问虚拟网段 |
 
-`starpanel-net` 使用同一个镜像、不同的启动命令，以 root 运行但只加 `NET_ADMIN` 和 `/dev/net/tun`。它只托管 EasyTier，不开放网络端口，通过共享卷里的 Unix socket 接受固定的几种指令（启动、停止、状态），不接受任意命令。通过 compose profile 按需启用，安装脚本提供对应参数。
+`starpanel-net` 使用同一个镜像、不同的启动命令，以 root 运行但只加 `NET_ADMIN`、`NET_RAW` 和 `/dev/net/tun`（实测缺少 `NET_RAW` 时，配置了共享网段的 EasyTier 会因无法创建 ICMP 套接字而退出）。它只托管 EasyTier，不开放网络端口，通过 compose profile 按需启用，安装脚本提供对应参数。
+
+两者通过共享卷里的 Unix socket 通信。`starpanel-net` 把管理界面视为不可信的一方：
+
+- 只接受 root 和管理界面用户的连接，请求只有几种固定类型，不接受命令或路径。
+- 不挂载 StarPanel 的数据卷。程序由管理界面经 socket 传入，哈希与内置值一致才保存，每次启动前再核对一次。
+- 运行配置（含密钥）只写入 tmpfs；拒绝会写文件的 `file_logger`。
+
+管理界面声明「应当运行哪些配置」，`starpanel-net` 负责与之一致，内容没变的配置不重启。因此管理界面单独重启不中断组网，`starpanel-net` 重启后由管理界面重新下发。
 
 宿主机必须有 `/dev/net/tun`。运行在 LXC 等容器虚拟化中的宿主机通常需要先在外层开启，界面检测不到时说明原因，并只提供免 TUN 模式。
 
@@ -79,8 +87,8 @@ StarPanel 容器以非 root 用户运行并去掉全部 capability。实测：**
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
 | 1 | EasyTier 配置的新建、导入、查看、导出、历史；程序下载；免虚拟网卡运行 | 已实现 |
-| 2 | `starpanel-net` 虚拟网卡模式，可接替现有的独立节点 | 下一步；需要有 `/dev/net/tun` 的测试环境 |
-| 3 | FRP | 待开始 |
+| 2 | `starpanel-net` 虚拟网卡模式，可接替现有的独立节点 | 已实现 |
+| 3 | FRP | 下一步 |
 | 4 | 只读查看外部 EasyTier 节点的状态 | 按需 |
 
 EasyTier 与 FRP 之后也用于连接境外 VPS，因此配置导出、私有模式（不为其他网络中转）是必要能力。VPS 上只运行导出的配置，不要求安装 StarPanel。

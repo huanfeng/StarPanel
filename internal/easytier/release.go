@@ -18,15 +18,25 @@ import (
 	"time"
 )
 
-// Version 是随 StarPanel 验证过的 EasyTier 版本。升级时同时更新下面的 SHA-256（取自 GitHub Release 的 digest）
-// 以及 config.go 中的字段名单。
+// Version 是随 StarPanel 验证过的 EasyTier 版本。升级时同时更新下面的 SHA-256（压缩包取自 GitHub Release 的
+// digest，core、cli 是包内两个程序各自的哈希）以及 config.go 中的字段名单。
 const Version = "2.6.4"
 
-type asset struct{ name, sha256 string }
+type asset struct{ name, sha256, core, cli string }
 
 var assets = map[string]asset{
-	"amd64": {"easytier-linux-x86_64-v2.6.4.zip", "61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6"},
-	"arm64": {"easytier-linux-aarch64-v2.6.4.zip", "f533ec25a7ea714e09f645615012200278058525795cc3bb690ff011aec1a70f"},
+	"amd64": {
+		name:   "easytier-linux-x86_64-v2.6.4.zip",
+		sha256: "61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6",
+		core:   "35b854e0c5853c02733870488c977200f6aa06d09c08d5dc7f9f9e150e7be8d5",
+		cli:    "8da66644ec50dcf618fccf76780991f52dfbe2939797abc0efe0ef4d4c4d3383",
+	},
+	"arm64": {
+		name:   "easytier-linux-aarch64-v2.6.4.zip",
+		sha256: "f533ec25a7ea714e09f645615012200278058525795cc3bb690ff011aec1a70f",
+		core:   "7bd504e87cad52edacb9ea84ece7397d0afb911101de623a3dfc4a4dbd9e6bb6",
+		cli:    "11cd0c957e41057a49e2580ce6490d7bef8bde0a04602e5bd80a4b17cb30b984",
+	},
 }
 
 const (

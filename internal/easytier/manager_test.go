@@ -125,7 +125,7 @@ func TestRunHidesSecretsAndStops(t *testing.T) {
 	}
 	var logs string
 	waitFor(t, "日志", func() bool {
-		events, _ := m.Logs(v.ID)
+		events, _ := m.Logs(ctx, v.ID)
 		data, _ := json.Marshal(events)
 		logs = string(data)
 		return strings.Contains(logs, "detail")
@@ -133,7 +133,7 @@ func TestRunHidesSecretsAndStops(t *testing.T) {
 	if strings.Contains(logs, "topsecret") || strings.Contains(logs, "panel-private-key") || strings.Contains(logs, "network_name") {
 		t.Fatalf("日志泄露了配置或密钥: %s", logs)
 	}
-	if events, _ := m.Logs(v.ID); len(events) != 2 {
+	if events, _ := m.Logs(ctx, v.ID); len(events) != 2 {
 		t.Fatalf("续行应并入上一条: %s", logs)
 	}
 	started := time.Now()
@@ -185,10 +185,10 @@ func TestInstallVerifiesArchive(t *testing.T) {
 	}
 	w.Close()
 	sum := sha256.Sum256(buf.Bytes())
-	good := asset{"a.zip", hex.EncodeToString(sum[:])}
+	good := asset{name: "a.zip", sha256: hex.EncodeToString(sum[:])}
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "bin", Version)
-	if err := install(dir, asset{"a.zip", strings.Repeat("0", 64)}, bytes.NewReader(buf.Bytes())); err == nil {
+	if err := install(dir, asset{name: "a.zip", sha256: strings.Repeat("0", 64)}, bytes.NewReader(buf.Bytes())); err == nil {
 		t.Fatal("校验不符应当拒绝")
 	}
 	if entries, _ := os.ReadDir(filepath.Join(parent, "bin")); len(entries) != 0 {
@@ -277,7 +277,7 @@ func TestRealEasyTier(t *testing.T) {
 		s, err := m.Status(ctx, b.ID)
 		return err == nil && strings.Contains(string(s.Peers), "node-a")
 	})
-	events, _ := m.Logs(b.ID)
+	events, _ := m.Logs(ctx, b.ID)
 	data, _ := json.Marshal(events)
 	if strings.Contains(string(data), "topsecret") {
 		t.Fatal("日志泄露密钥")
