@@ -50,6 +50,8 @@ type profile struct {
 	Rev       int        `json:"rev"`
 	UpdatedAt time.Time  `json:"updated_at"`
 	History   []Revision `json:"history"`
+	Entries   []string   `json:"entries,omitempty"` // 新设备连接本网络所用的入口地址
+	Devices   []Device   `json:"devices,omitempty"`
 }
 
 type persisted struct {

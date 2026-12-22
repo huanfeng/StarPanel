@@ -143,6 +143,21 @@ func (a *webApp) easytierRoutes(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "no-store")
 		return m.Export(r.PathValue("id"), r.URL.Query().Get("format"), r.URL.Query().Get("secrets") == "1")
 	}))
+	mux.HandleFunc("GET /api/easytier/configs/{id}/devices", a.easytierHandler(func(m *manager, _ http.ResponseWriter, r *http.Request) (any, error) {
+		return m.Devices(r.Context(), r.PathValue("id"))
+	}))
+	// 生成新设备的配置；返回内容含网络密钥。
+	mux.HandleFunc("POST /api/easytier/configs/{id}/devices", a.easytierHandler(func(m *manager, w http.ResponseWriter, r *http.Request) (any, error) {
+		var body easytier.DeviceRequest
+		if !decodeWebJSON(w, r, &body) {
+			return nil, errEasytierBody
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		return m.AddDevice(r.Context(), r.PathValue("id"), body)
+	}))
+	mux.HandleFunc("DELETE /api/easytier/configs/{id}/devices/{hostname}", a.easytierHandler(func(m *manager, _ http.ResponseWriter, r *http.Request) (any, error) {
+		return ok, m.RemoveDevice(r.PathValue("id"), r.PathValue("hostname"))
+	}))
 	mux.HandleFunc("GET /api/easytier/configs/{id}/status", a.easytierHandler(func(m *manager, _ http.ResponseWriter, r *http.Request) (any, error) {
 		return m.Status(r.Context(), r.PathValue("id"))
 	}))

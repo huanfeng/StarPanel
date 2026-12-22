@@ -10,11 +10,12 @@ import { api } from '../../lib/api'
 import { RUN_STATES, configPath, loadSource, type EasytierConfig, type EasytierData } from '../../lib/easytier'
 import { formatClock } from '../../lib/format'
 import { ConfigEditor, type EditorSeed } from './ConfigEditor'
+import { DeviceDialog } from './DeviceDialog'
 import { ExportDialog, LogsDialog, SourceDialog, StatusDialog } from './dialogs'
 import { ProgramCard } from './ProgramCard'
 
 type Tab = 'configs' | 'program'
-type Panel = 'status' | 'source' | 'export' | 'logs'
+type Panel = 'devices' | 'status' | 'source' | 'export' | 'logs'
 
 export default function EasytierPage() {
   const qc = useQueryClient()
@@ -120,7 +121,7 @@ export default function EasytierPage() {
               </div>
               {configs.length === 0 ? (
                 <Card>
-                  <EmptyState title="还没有组网配置" desc="可以填写表单新建,也可以粘贴现有的 EasyTier TOML 配置导入。" />
+                  <EmptyState title="还没有组网配置" desc="可以创建新网络、加入已有网络,或导入现有的 EasyTier 配置。" />
                 </Card>
               ) : (
                 <div className="grid gap-3 lg:grid-cols-2">
@@ -149,9 +150,11 @@ export default function EasytierPage() {
           onOpenChange={(open) => setEditor((e) => ({ ...e, open }))}
           seed={editor.seed}
           tunError={program?.tun_error}
+          installed={!!program?.installed}
           onSaved={() => void refresh()}
         />
       )}
+      {panel?.kind === 'devices' && <DeviceDialog config={panel.config} onClose={() => setPanel(null)} />}
       {panel?.kind === 'status' && <StatusDialog config={panel.config} onClose={() => setPanel(null)} />}
       {panel?.kind === 'source' && <SourceDialog config={panel.config} onClose={() => setPanel(null)} />}
       {panel?.kind === 'export' && <ExportDialog config={panel.config} onClose={() => setPanel(null)} />}
@@ -221,6 +224,9 @@ function ConfigCard({
             节点状态
           </Button>
         )}
+        <Button size="sm" variant="soft" onClick={() => onPanel('devices')} aria-label={`为「${c.name}」添加设备`}>
+          添加设备
+        </Button>
         <Button size="sm" onClick={onEdit} disabled={busy} aria-label={`编辑「${c.name}」`}>
           编辑
         </Button>
