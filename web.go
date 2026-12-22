@@ -22,6 +22,8 @@ import (
 
 	"starpanel/internal/acme"
 	"starpanel/internal/ddns"
+	"starpanel/internal/easytier"
+	"starpanel/internal/outbound"
 	"starpanel/internal/proxy"
 	"starpanel/internal/publish"
 	"starpanel/internal/punch"
@@ -118,6 +120,8 @@ type webApp struct {
 	ddns     *ddns.Manager
 	proxy    *proxy.Manager
 	acme     *acme.Manager
+	easytier *easytier.Manager
+	outbound *outbound.Store
 	started  time.Time
 	// stats 定时采样进程资源占用，供「运行状态」页使用。
 	stats        *sysstat.Sampler
@@ -312,6 +316,11 @@ func runWeb(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("load STUN settings: %w", err)
 	}
+	proxies, err := outbound.Open(*rulesFile + ".outbound.json")
+	if err != nil {
+		return fmt.Errorf("load outbound proxies: %w", err)
+	}
+	settings.Transport = proxies.Transport
 	if tcpOverride {
 		cfg.tcp.Servers = cfg.tcpObservers
 	} else {
@@ -319,7 +328,7 @@ func runWeb(ctx context.Context, args []string) error {
 	}
 	app := &webApp{
 		ctx: jobCtx, cfg: cfg, socket: socket, host: listener.Addr().String(), csrf: csrf,
-		sent: make(map[string]publish.Update), stunSettings: settings,
+		sent: make(map[string]publish.Update), stunSettings: settings, outbound: proxies,
 		adminAuth: auth, integration: integration, started: time.Now(), tlsMode: tlsMode,
 	}
 	if *publicURL != "" {
@@ -430,6 +439,9 @@ func (a *webApp) routes() http.Handler {
 	if a.features != nil || a.rules != nil {
 		a.ruleRoutes(mux)
 	}
+	if a.outbound != nil {
+		a.outboundRoutes(mux)
+	}
 	if a.stunSettings != nil {
 		a.stunRoutes(mux)
 	}
@@ -441,6 +453,9 @@ func (a *webApp) routes() http.Handler {
 	}
 	if a.features != nil || a.acme != nil {
 		a.acmeRoutes(mux)
+	}
+	if a.features != nil || a.easytier != nil {
+		a.easytierRoutes(mux)
 	}
 	var browser http.Handler = mux
 	if a.adminAuth != nil {

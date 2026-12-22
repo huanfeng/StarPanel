@@ -18,7 +18,7 @@ func TestFeatureHubDefaultsAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hub.Enabled(featureRules) || hub.Enabled(featureDDNS) || hub.Enabled(featureProxy) || hub.Enabled(featureACME) {
+	if !hub.Enabled(featureRules) || hub.Enabled(featureDDNS) || hub.Enabled(featureProxy) || hub.Enabled(featureACME) || hub.Enabled(featureEasyTier) {
 		t.Fatalf("unexpected defaults: %+v", hub.List())
 	}
 	started, stopped := 0, 0

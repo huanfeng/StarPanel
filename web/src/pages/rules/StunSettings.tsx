@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Badge, Button, Card, Field, Input, Textarea } from '@star/ui'
 import { EmptyState } from '../../components/common'
+import { ProxySelect } from '../../components/ProxySelect'
 import { api } from '../../lib/api'
 
 // 全局 STUN 服务器列表:每个协议一个文本框,一行一个,从上到下优先。
@@ -18,6 +19,7 @@ interface StunSnapshot {
   effective_udp_servers: string[]
   tcp_feed_url?: string
   udp_feed_url?: string
+  feed_proxy?: string
   default_tcp_feed_url: string
   default_udp_feed_url: string
 }
@@ -51,11 +53,13 @@ export function StunSettings() {
   const q = useQuery({ queryKey: ['stun'], queryFn: () => api<StunSnapshot>('/api/stun'), refetchOnWindowFocus: false })
   const [text, setText] = useState<Record<Proto, string>>({ tcp: '', udp: '' })
   const [feed, setFeed] = useState<Record<Proto, string>>({ tcp: '', udp: '' })
+  const [proxy, setProxy] = useState('')
   const snap = q.data
   useEffect(() => {
     if (!snap) return
     setText({ tcp: snap.effective_tcp_servers.join('\n'), udp: snap.effective_udp_servers.join('\n') })
     setFeed({ tcp: snap.tcp_feed_url ?? '', udp: snap.udp_feed_url ?? '' })
+    setProxy(snap.feed_proxy ?? '')
   }, [snap])
 
   const builtin = (p: Proto) => snap?.[`builtin_${p}_servers`] ?? []
@@ -69,13 +73,15 @@ export function StunSettings() {
     const v = feed[p].trim()
     return v === snap?.[`default_${p}_feed_url`] ? '' : v
   }
-  const dirty = !!snap && PROTOS.some((p) => !same(draft(p), snap[`${p}_servers`] ?? []) || feedDraft(p) !== (snap[`${p}_feed_url`] ?? ''))
+  const dirty =
+    !!snap &&
+    (proxy !== (snap.feed_proxy ?? '') || PROTOS.some((p) => !same(draft(p), snap[`${p}_servers`] ?? []) || feedDraft(p) !== (snap[`${p}_feed_url`] ?? '')))
 
   const save = useMutation({
     mutationFn: () =>
       api<StunSnapshot>('/api/stun', {
         method: 'PUT',
-        body: { tcp_servers: draft('tcp'), udp_servers: draft('udp'), tcp_feed_url: feedDraft('tcp'), udp_feed_url: feedDraft('udp') },
+        body: { tcp_servers: draft('tcp'), udp_servers: draft('udp'), tcp_feed_url: feedDraft('tcp'), udp_feed_url: feedDraft('udp'), feed_proxy: proxy },
       }),
     onSuccess: (data) => {
       qc.setQueryData(['stun'], data)
@@ -84,9 +90,8 @@ export function StunSettings() {
     onError: (e: Error) => toast.error(e.message),
   })
   const fetchList = useMutation({
-    // 带上输入框里的地址(可以尚未保存),先试导入再决定是否保存
-    mutationFn: (p: Proto) =>
-      api<{ servers: string[] }>(`/api/stun/${p}/fetch`, { method: 'POST', body: feedDraft(p) ? { url: feedDraft(p) } : undefined, timeout: 30000 }),
+    // 带上页面上的地址和代理(可以尚未保存),先试导入再决定是否保存
+    mutationFn: (p: Proto) => api<{ servers: string[] }>(`/api/stun/${p}/fetch`, { method: 'POST', body: { url: feedDraft(p), proxy }, timeout: 30000 }),
     onSuccess: (data, p) => {
       setText((t) => ({ ...t, [p]: (data.servers ?? []).join('\n') }))
       toast.success(`已导入 ${data.servers?.length ?? 0} 个 ${p.toUpperCase()} 服务器,确认后点「保存设置」`)
@@ -182,6 +187,9 @@ export function StunSettings() {
           )
         })}
       </div>
+      <Card className="p-4">
+        <ProxySelect value={proxy} onChange={setProxy} disabled={pending} />
+      </Card>
     </div>
   )
 }

@@ -79,14 +79,14 @@ func TestFetchReturnsLeadingEntriesWithoutSaving(t *testing.T) {
 		}
 		return textResponse(body.String()), nil
 	})
-	tcp, err := store.Fetch(t.Context(), "tcp", "")
+	tcp, err := store.Fetch(t.Context(), "tcp", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(tcp) != importServers || tcp[0] != "stun1.example.org:3478" {
 		t.Fatalf("fetched %v", tcp)
 	}
-	if _, err := store.Fetch(t.Context(), "udp", ""); err != nil {
+	if _, err := store.Fetch(t.Context(), "udp", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	assertServers(t, requested, DefaultTCPFeedURL, DefaultUDPFeedURL)
@@ -94,7 +94,7 @@ func TestFetchReturnsLeadingEntriesWithoutSaving(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("fetch wrote settings: %v", err)
 	}
-	if _, err := store.Fetch(t.Context(), "sctp", ""); !errors.Is(err, ErrProtocol) {
+	if _, err := store.Fetch(t.Context(), "sctp", "", nil); !errors.Is(err, ErrProtocol) {
 		t.Fatalf("fetch invalid protocol: %v", err)
 	}
 }
@@ -112,11 +112,11 @@ func TestFeedURLIsConfigurableAndCanBeTriedBeforeSaving(t *testing.T) {
 	})
 	const mirror = "https://mirror.example.com/valid_hosts_tcp.txt"
 	// 未保存的地址可以先试用
-	if _, err := store.Fetch(t.Context(), "tcp", " "+mirror+" "); err != nil {
+	if _, err := store.Fetch(t.Context(), "tcp", " "+mirror+" ", nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"ftp://example.com/list.txt", "mirror.example.com/list.txt", "https://"} {
-		if _, err := store.Fetch(t.Context(), "tcp", bad); !errors.Is(err, ErrFeedURL) {
+		if _, err := store.Fetch(t.Context(), "tcp", bad, nil); !errors.Is(err, ErrFeedURL) {
 			t.Fatalf("fetch accepted %q: %v", bad, err)
 		}
 		if _, err := store.Set(Config{TCPFeedURL: bad}); !errors.Is(err, ErrFeedURL) {
@@ -131,10 +131,10 @@ func TestFeedURLIsConfigurableAndCanBeTriedBeforeSaving(t *testing.T) {
 	if snapshot.TCPFeedURL != mirror || snapshot.UDPFeedURL != "" || snapshot.DefaultUDPFeedURL != DefaultUDPFeedURL {
 		t.Fatalf("unexpected snapshot: %+v", snapshot)
 	}
-	if _, err := store.Fetch(t.Context(), "tcp", ""); err != nil {
+	if _, err := store.Fetch(t.Context(), "tcp", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Fetch(t.Context(), "udp", ""); err != nil {
+	if _, err := store.Fetch(t.Context(), "udp", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	assertServers(t, requested, mirror, mirror, DefaultUDPFeedURL)

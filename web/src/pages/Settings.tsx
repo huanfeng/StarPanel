@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Button, Card, Field, Input, Switch, TopBar, useConfirm } from '@star/ui'
 import { Tabs } from '../components/Tabs'
 import { api } from '../lib/api'
+import { ProxySettings } from './ProxySettings'
 
 interface Feature {
   name: string
@@ -19,14 +20,16 @@ const FEATURE_HINTS: Record<string, string> = {
   ddns: '把公网 IP 或穿透映射同步到域名解析。',
   proxy: '按域名把 HTTP/HTTPS 请求转发到内网服务。',
   acme: '自动签发和续期 HTTPS 证书,供反向代理等使用。',
+  easytier: '把多个地点的设备连成一个虚拟网络。',
 }
-const FEATURE_PAGES: Record<string, string> = { rules: '/traversal', ddns: '/ddns', proxy: '/proxy', acme: '/certs' }
-const FEATURE_UNITS: Record<string, string> = { rules: '条规则', ddns: '个任务', proxy: '个站点', acme: '张证书' }
+const FEATURE_PAGES: Record<string, string> = { rules: '/traversal', ddns: '/ddns', proxy: '/proxy', acme: '/certs', easytier: '/easytier' }
+const FEATURE_UNITS: Record<string, string> = { rules: '条规则', ddns: '个任务', proxy: '个站点', acme: '张证书', easytier: '份配置' }
 const FEATURE_EFFECTS: Record<string, string> = {
   rules: '所有穿透与转发会立即停止,依赖这些端口的服务将无法访问。',
   ddns: '域名解析不再随 IP 变化更新。',
   proxy: '反代监听会关闭,所有站点将无法访问。',
   acme: '证书不再自动续期,到期后 HTTPS 访问会报错。',
+  easytier: '本机运行的组网会断开,通过它访问的其他网络将无法连接。',
 }
 
 function Features() {
@@ -193,25 +196,27 @@ function Account() {
   )
 }
 
-type Tab = 'features' | 'account'
+type Tab = 'features' | 'proxies' | 'account'
 
 export default function SettingsPage() {
   const [params, setParams] = useSearchParams()
-  const tab: Tab = params.get('tab') === 'account' ? 'account' : 'features'
+  const requested = params.get('tab')
+  const tab: Tab = requested === 'account' || requested === 'proxies' ? requested : 'features'
   return (
     <div className="mx-auto grid w-full max-w-4xl gap-4 p-4 sm:p-6">
-      <TopBar title="设置" desc="开启或关闭各项功能,管理登录账号。" />
+      <TopBar title="设置" desc="开启或关闭各项功能,管理下载代理和登录账号。" />
       <Tabs
         id="settings"
         value={tab}
         onChange={(v) => setParams(v === 'features' ? {} : { tab: v }, { replace: true })}
         items={[
           { value: 'features', label: '功能开关' },
+          { value: 'proxies', label: '下载代理' },
           { value: 'account', label: '账号' },
         ]}
       />
       <div role="tabpanel" id={`settings-${tab}`} aria-labelledby={`settings-tab-${tab}`}>
-        {tab === 'features' ? <Features /> : <Account />}
+        {tab === 'features' ? <Features /> : tab === 'proxies' ? <ProxySettings /> : <Account />}
       </div>
     </div>
   )

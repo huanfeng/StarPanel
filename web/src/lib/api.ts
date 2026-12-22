@@ -100,6 +100,25 @@ export async function api<T = unknown>(path: string, { method = 'GET', body, tim
   return data as T
 }
 
+/** 以原始内容上传文件;大文件上传较慢,超时放宽到 10 分钟。 */
+export async function uploadFile(path: string, file: Blob, retried = false): Promise<void> {
+  await ensureAppToken()
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': appToken },
+    body: file,
+    credentials: 'same-origin',
+    signal: AbortSignal.timeout(600000),
+  })
+  const data = await readBody(res)
+  if (res.status === 401) onUnauthorized()
+  if (res.status === 403 && !retried) {
+    appToken = ''
+    return uploadFile(path, file, true)
+  }
+  if (!res.ok) throw new ApiError(errorMessage(data, res.status), res.status, data)
+}
+
 // ───── 登录 / 退出(表单提交,后端按 Accept 返回 JSON)─────
 
 export interface SessionInfo {

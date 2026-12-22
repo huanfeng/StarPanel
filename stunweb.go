@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 
+	"starpanel/internal/outbound"
 	"starpanel/internal/stunconfig"
 )
 
@@ -21,18 +22,19 @@ func (a *webApp) stunFetch(w http.ResponseWriter, r *http.Request) {
 	if !a.allowMutation(w, r) {
 		return
 	}
-	// 可选的 {"url": "…"}：试用页面上尚未保存的地址；不带时用已保存的地址或内置地址。
+	// 可选的 {"url": "…", "proxy": "…"}：试用页面上尚未保存的地址和代理；不带时用已保存的设置。
 	var body struct {
-		URL string `json:"url"`
+		URL   string  `json:"url"`
+		Proxy *string `json:"proxy"`
 	}
 	if r.ContentLength != 0 && !decodeWebJSON(w, r, &body) {
 		writeRuleJSON(w, http.StatusBadRequest, map[string]string{"error": "请求内容无效"})
 		return
 	}
-	servers, err := a.stunSettings.Fetch(r.Context(), r.PathValue("protocol"), body.URL)
+	servers, err := a.stunSettings.Fetch(r.Context(), r.PathValue("protocol"), body.URL, body.Proxy)
 	if err != nil {
 		status := http.StatusBadGateway
-		if errors.Is(err, stunconfig.ErrProtocol) || errors.Is(err, stunconfig.ErrFeedURL) {
+		if errors.Is(err, stunconfig.ErrProtocol) || errors.Is(err, stunconfig.ErrFeedURL) || errors.Is(err, outbound.ErrNotFound) {
 			status = http.StatusBadRequest
 		}
 		writeRuleJSON(w, status, map[string]string{"error": err.Error()})

@@ -3,7 +3,7 @@ import { MotionConfig } from 'motion/react'
 import { useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { Toaster, toast } from 'sonner'
-import { Activity, Cpu, Gauge, Globe, Network, Route as RouteIcon, Server, Settings, ShieldCheck } from 'lucide-react'
+import { Activity, Cpu, Gauge, Globe, Network, Route as RouteIcon, Server, Settings, ShieldCheck, Waypoints } from 'lucide-react'
 import { AppShell, Logo, SidebarAccount, TooltipProvider, type NavGroup } from '@star/ui'
 import { BRAND_GLYPH } from './lib/brand'
 import { api, ApiError, logout, setUnauthorizedHandler, type SessionInfo } from './lib/api'
@@ -14,6 +14,7 @@ import RulesPage from './pages/rules/RulesPage'
 import DdnsPage from './pages/ddns/DdnsPage'
 import ProxyPage from './pages/ProxyPage'
 import CertsPage from './pages/CertsPage'
+import EasytierPage from './pages/easytier/EasytierPage'
 import DiagnosticsPage from './pages/diagnostics/DiagnosticsPage'
 import SystemPage from './pages/SystemPage'
 
@@ -31,6 +32,7 @@ export const NAV: NavGroup[] = [
       { to: '/traversal', label: 'STUN 穿透', icon: Network },
       { to: '/forward', label: '端口转发', icon: RouteIcon },
       { to: '/ddns', label: '动态域名', icon: Globe },
+      { to: '/easytier', label: 'EasyTier 组网', icon: Waypoints },
     ],
   },
   {
@@ -91,6 +93,7 @@ function Routing() {
         <Route path="/traversal" element={<RulesPage key="stun" mode="stun" />} />
         <Route path="/forward" element={<RulesPage key="forward" mode="forward" />} />
         <Route path="/ddns" element={<DdnsPage />} />
+        <Route path="/easytier" element={<EasytierPage />} />
         <Route path="/proxy" element={<ProxyPage />} />
         <Route path="/certs" element={<CertsPage />} />
         <Route path="/diagnostics" element={<DiagnosticsPage />} />

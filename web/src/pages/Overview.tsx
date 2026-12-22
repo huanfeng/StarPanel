@@ -113,7 +113,7 @@ const ACME_STATES: Record<string, [string, Tone]> = {
   issuing: ['申请中', 'accent'],
   renewing: ['续期中', 'accent'],
 }
-const FEATURE_LINKS: Record<string, string> = { rules: '/traversal', ddns: '/ddns', proxy: '/proxy', acme: '/certs' }
+const FEATURE_LINKS: Record<string, string> = { rules: '/traversal', ddns: '/ddns', proxy: '/proxy', acme: '/certs', easytier: '/easytier' }
 
 const daysUntil = (iso: string | undefined, now: number) => {
   const t = iso ? Date.parse(iso) : NaN

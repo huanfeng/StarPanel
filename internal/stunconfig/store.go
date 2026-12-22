@@ -33,6 +33,8 @@ type Config struct {
 	UDPServers []string `json:"udp_servers"`
 	TCPFeedURL string   `json:"tcp_feed_url,omitempty"`
 	UDPFeedURL string   `json:"udp_feed_url,omitempty"`
+	// FeedProxy 是下载在线列表所用代理的 ID，空串表示不使用代理。
+	FeedProxy string `json:"feed_proxy,omitempty"`
 }
 
 type Snapshot struct {
@@ -59,8 +61,10 @@ type Store struct {
 	fallbackTCP []string
 	fallbackUDP []string
 	transport   http.RoundTripper
-	mu          sync.RWMutex
-	saved       settings
+	// Transport 按代理 ID 返回下载在线列表所用的 Transport；在开始服务前设置。
+	Transport func(proxy string) (http.RoundTripper, error)
+	mu        sync.RWMutex
+	saved     settings
 }
 
 // Open reads existing settings without making a network request. The fallback
@@ -147,8 +151,8 @@ func (s *Store) SetDiagnostic(protocol string, servers *[]string) error {
 // Fetch downloads the online list for one protocol and returns its first entries.
 // source overrides the saved address (the page may try one before saving); empty
 // uses the saved address, or the built-in one. Nothing is saved: the page puts
-// the entries into the list for review.
-func (s *Store) Fetch(ctx context.Context, protocol, source string) ([]string, error) {
+// the entries into the list for review. A nil proxy uses the saved selection.
+func (s *Store) Fetch(ctx context.Context, protocol, source string, proxy *string) ([]string, error) {
 	if protocol != "tcp" && protocol != "udp" {
 		return nil, ErrProtocol
 	}
@@ -156,12 +160,22 @@ func (s *Store) Fetch(ctx context.Context, protocol, source string) ([]string, e
 	if err != nil {
 		return nil, err
 	}
+	s.mu.RLock()
+	saved := s.saved.Config
+	s.mu.RUnlock()
 	if source == "" {
-		s.mu.RLock()
-		source = feedURL(protocol, s.saved.Config)
-		s.mu.RUnlock()
+		source = feedURL(protocol, saved)
 	}
-	servers, err := fetchFeed(ctx, s.transport, source)
+	if proxy == nil {
+		proxy = &saved.FeedProxy
+	}
+	transport := s.transport
+	if s.Transport != nil {
+		if transport, err = s.Transport(*proxy); err != nil {
+			return nil, err
+		}
+	}
+	servers, err := fetchFeed(ctx, transport, source)
 	if err != nil {
 		return nil, err
 	}
@@ -175,6 +189,7 @@ func (s *Store) snapshot() Snapshot {
 			UDPServers: slices.Clone(s.saved.UDPServers),
 			TCPFeedURL: s.saved.TCPFeedURL,
 			UDPFeedURL: s.saved.UDPFeedURL,
+			FeedProxy:  s.saved.FeedProxy,
 		},
 		TCPDiagnostic:       cloneSelection(s.saved.TCPDiagnostic),
 		UDPDiagnostic:       cloneSelection(s.saved.UDPDiagnostic),

@@ -12,6 +12,7 @@ import (
 
 	"starpanel/internal/acme"
 	"starpanel/internal/ddns"
+	"starpanel/internal/easytier"
 	"starpanel/internal/proxy"
 	"starpanel/internal/rules"
 )
@@ -19,10 +20,11 @@ import (
 // 功能开关：关闭的功能不创建管理器，因而没有协程、监听或定时器；
 // 配置数据保留在磁盘上，重新打开时原样恢复。
 const (
-	featureRules = "rules"
-	featureDDNS  = "ddns"
-	featureProxy = "proxy"
-	featureACME  = "acme"
+	featureRules    = "rules"
+	featureDDNS     = "ddns"
+	featureProxy    = "proxy"
+	featureACME     = "acme"
+	featureEasyTier = "easytier"
 )
 
 type featureInfo struct {
@@ -37,6 +39,7 @@ var featureOrder = []featureInfo{
 	{Name: featureDDNS, Label: "动态域名"},
 	{Name: featureProxy, Label: "反向代理"},
 	{Name: featureACME, Label: "ACME 自动证书"},
+	{Name: featureEasyTier, Label: "EasyTier 组网"},
 }
 
 var errFeatureUnknown = errors.New("未知功能")
@@ -288,6 +291,14 @@ func (a *webApp) activeItems(feature string) int {
 				}
 			}
 		}
+	case featureEasyTier:
+		if m := a.easytierM(); m != nil {
+			for _, v := range m.List() {
+				if v.Enabled {
+					count++
+				}
+			}
+		}
 	}
 	return count
 }
@@ -330,5 +341,13 @@ func (a *webApp) registerFeatures(ctx context.Context, ruleOpts rules.Options, b
 		}
 		swap(func() { a.acme = m })
 		return func() { swap(func() { a.acme = nil }); m.Close() }, nil
+	})
+	a.features.Register(featureEasyTier, func() (func(), error) {
+		m, err := easytier.Open(ctx, easytier.Options{Path: base + ".easytier.json", Dir: base + ".easytier", Transport: a.outbound.Transport})
+		if err != nil {
+			return nil, fmt.Errorf("load easytier: %w", err)
+		}
+		swap(func() { a.easytier = m })
+		return func() { swap(func() { a.easytier = nil }); m.Close() }, nil
 	})
 }

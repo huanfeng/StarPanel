@@ -196,7 +196,7 @@ export function LogView({
           ? '没有匹配的日志。'
           : `显示 ${shown.length} / ${all.length} 条 · 最新在前`
   return (
-    <div className={cn('grid gap-3', className)}>
+    <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-3', className)}>
       <div className={cn('grid grid-cols-2 gap-2', hasKinds ? 'sm:grid-cols-[8rem_9rem_minmax(0,1fr)_auto]' : 'sm:grid-cols-[8rem_minmax(0,1fr)_auto]')}>
         <Select
           value={level}
@@ -228,7 +228,7 @@ export function LogView({
       <p className={cn('text-xs', error ? 'text-danger' : 'text-muted')} role="status">
         {summary}
       </p>
-      <ol className="grid gap-2">
+      <ol className="grid grid-cols-[minmax(0,1fr)] gap-2">
         {shown.map((e, i) => {
           const when = e.at ?? e.time
           const d = when ? new Date(when) : null
@@ -242,7 +242,7 @@ export function LogView({
                   {d && !Number.isNaN(d.valueOf()) ? logTime.format(d) : ''}
                 </time>
               </div>
-              <p className="mt-1 whitespace-pre-wrap break-words text-sm">{e.message}</p>
+              <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-sm">{e.message}</p>
             </li>
           )
         })}
