@@ -124,6 +124,7 @@ export async function uploadFile(path: string, file: Blob, retried = false): Pro
 export interface SessionInfo {
   csrf: string
   username: string
+  version: string
 }
 
 async function postForm(path: string, fields: Record<string, string>) {

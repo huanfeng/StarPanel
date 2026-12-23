@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button, Field, Input, Logo } from '@star/ui'
 import { BRAND_GLYPH } from '../lib/brand'
-import { login } from '../lib/api'
+import { api, login } from '../lib/api'
 
 const USER_KEY = 'starpanel-username'
 
@@ -23,6 +23,14 @@ export default function Login() {
   const [stay, setStay] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [version, setVersion] = useState('')
+
+  useEffect(() => {
+    api<{ version?: string }>('/api/login').then(
+      (r) => setVersion(r.version ?? ''),
+      () => {}, // 版本号只是附带信息,取不到不影响登录
+    )
+  }, [])
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -87,6 +95,7 @@ export default function Login() {
             登录
           </Button>
         </div>
+        {version && <p className="mt-4 text-center text-xs text-muted">StarPanel v{version}</p>}
       </form>
     </div>
   )

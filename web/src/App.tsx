@@ -5,6 +5,7 @@ import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-route
 import { Toaster, toast } from 'sonner'
 import { Activity, Cpu, Gauge, Globe, Network, Route as RouteIcon, Server, Settings, ShieldCheck, Waypoints } from 'lucide-react'
 import { AppShell, Logo, SidebarAccount, TooltipProvider, type NavGroup } from '@star/ui'
+import { VersionBadge } from './components/VersionBadge'
 import { BRAND_GLYPH } from './lib/brand'
 import { api, ApiError, logout, setUnauthorizedHandler, type SessionInfo } from './lib/api'
 import Login from './pages/Login'
@@ -69,7 +70,12 @@ function Shell() {
   if (session.error instanceof ApiError && session.error.status === 401) return <Navigate to="/login" replace />
   return (
     <AppShell
-      brand={<Logo name="StarPanel" glyph={BRAND_GLYPH} />}
+      brand={
+        <div className="flex items-center gap-2">
+          <Logo name="StarPanel" glyph={BRAND_GLYPH} />
+          {session.data?.version && <VersionBadge version={session.data.version} />}
+        </div>
+      }
       nav={NAV}
       sidebarFooter={session.data ? <Account username={session.data.username} /> : null}
     />

@@ -2,8 +2,6 @@ package main
 
 import (
 	"net/http"
-	"runtime/debug"
-	"strings"
 	"time"
 
 	"starpanel/internal/ddns"
@@ -254,37 +252,6 @@ func (a *webApp) overviewSystem(now time.Time) overviewSystem {
 	}
 	return overviewSystem{Listen: a.listenHost(), TLS: tlsMode, UptimeSeconds: int64(now.Sub(started).Seconds()),
 		Version: buildVersion(), Time: now}
-}
-
-// version 由发布构建通过 -ldflags "-X main.version=v1.2.3" 注入；为空时退回到版本控制信息。
-var version string
-
-// buildVersion 返回发布版本号；没有时返回版本控制信息（短提交号），都没有则为 dev。
-func buildVersion() string {
-	if version != "" {
-		return version
-	}
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "dev"
-	}
-	rev, dirty := "", false
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "vcs.revision":
-			rev = s.Value
-		case "vcs.modified":
-			dirty = s.Value == "true"
-		}
-	}
-	if rev == "" {
-		return "dev"
-	}
-	rev = rev[:min(len(rev), 7)]
-	if dirty {
-		rev += "-dirty"
-	}
-	return strings.TrimSpace(rev)
 }
 
 func (a *webApp) overviewRoutes(mux *http.ServeMux) {

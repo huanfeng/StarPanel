@@ -71,7 +71,7 @@ STARPANEL_ADMIN_USER=admin STARPANEL_ADMIN_PASSWORD='至少 6 个字符的密码
 
 HTTPS 直连时，管理端口可在「设置 › 访问端口」修改，立即生效；网页中保存的端口优先于 `-listen` 中的端口（保存在 `<规则文件>.web.json`，删除该文件并重启即恢复）。Docker 部署仅在 host 网络下修改直接有效，其他网络模式还要改端口映射。
 
-不支持明文 HTTP：管理密码和会话不应在网络上明文传输。需要受浏览器信任的证书时，配置 `-tls-cert` 和 `-tls-key`。使用自有域名时，证书须覆盖该域名，并用 `-public-url` 指定浏览器实际访问的 HTTPS 地址，例如 `https://panel.example.net:8789`。
+不提供明文 HTTP 界面：管理密码和会话不应在网络上明文传输。用 `http://` 访问管理端口时只会跳到 `https://`，不需要另开端口。需要受浏览器信任的证书时，配置 `-tls-cert` 和 `-tls-key`。使用自有域名时，证书须覆盖该域名，并用 `-public-url` 指定浏览器实际访问的 HTTPS 地址，例如 `https://panel.example.net:8789`。
 
 若由同一台宿主机的反向代理提供 HTTPS，保留 StarPanel 默认的回环监听，启动时设置 `-public-url https://panel.example.net`，反向代理转发到 `http://127.0.0.1:8789` 并保留原始 `Host`。管理入口适合放在局域网或 VPN 内，从公网使用的 CC Remote 业务端口可以单独验证。Docker 中可在本地 `compose.override.yaml` 覆盖命令，例如：
 

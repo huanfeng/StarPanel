@@ -1,4 +1,4 @@
-// Package mgmtweb 运行管理界面的 HTTPS 监听，端口可在运行中修改。
+// Package mgmtweb 运行管理界面的 HTTPS 监听，端口可在运行中修改；同一端口上的明文请求跳到 https。
 package mgmtweb
 
 import (
@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -110,8 +111,12 @@ func (s *Server) serve(ln net.Listener) *http.Server {
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
+	secure, plain := split(ln)
+	// hs 关闭时监听随之关闭，明文一侧的服务自行退出。
+	address := net.JoinHostPort(s.ip, strconv.Itoa(ln.Addr().(*net.TCPAddr).Port))
+	go func() { _ = toHTTPS(strings.TrimSuffix(address, ":443")).Serve(plain) }()
 	go func() {
-		if err := hs.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := hs.ServeTLS(secure, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			select {
 			case s.failed <- err:
 			default:

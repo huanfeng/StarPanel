@@ -6,7 +6,7 @@ WORKDIR /src
 # 前端需先构建到 web/dist（cd web && pnpm install && pnpm build），随后嵌入二进制。
 COPY go.mod go.sum ./
 RUN go mod download
-COPY *.go *.ico ./
+COPY *.go *.ico VERSION ./
 COPY internal/ ./internal/
 COPY web/dist/ ./web/dist/
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/starpanel . \

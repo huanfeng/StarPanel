@@ -79,3 +79,36 @@ func TestMovePort(t *testing.T) {
 		t.Fatal("new port not serving")
 	}
 }
+
+func TestPlainHTTPRedirectsOnSamePort(t *testing.T) {
+	s := New("127.0.0.1", testCert(t), http.NotFoundHandler())
+	port := freePort(t)
+	if err := s.Start(port); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Wait(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	address := "127.0.0.1:" + strconv.Itoa(port)
+	// 一个迟迟不发数据的连接不能挡住其他访问
+	idle, err := net.Dial("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idle.Close()
+	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{DisableKeepAlives: true}}
+	res, err := client.Get("http://" + address + "/a?b=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if want := "https://" + address + "/a?b=1"; res.StatusCode != http.StatusTemporaryRedirect || res.Header.Get("Location") != want {
+		t.Fatalf("%d %q", res.StatusCode, res.Header.Get("Location"))
+	}
+	if !reachable(port) {
+		t.Fatal("https broken")
+	}
+}

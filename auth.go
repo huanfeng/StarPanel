@@ -277,7 +277,7 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 			csrf := rand.Text()
 			a.setCookie(w, "login", csrf, loginFormLifetime)
 			w.Header().Set("Cache-Control", "no-store")
-			writeRuleJSON(w, http.StatusOK, map[string]any{"csrf": csrf, "authenticated": authenticated})
+			writeRuleJSON(w, http.StatusOK, map[string]any{"csrf": csrf, "authenticated": authenticated, "version": buildVersion()})
 			return
 		}
 		if r.URL.Path == "/login" {
@@ -322,7 +322,7 @@ func (a *adminAuth) wrap(next http.Handler) http.Handler {
 		}
 		if r.URL.Path == "/api/session" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			w.Header().Set("Cache-Control", "no-store")
-			writeRuleJSON(w, http.StatusOK, map[string]string{"csrf": session.csrf, "username": a.currentUsername()})
+			writeRuleJSON(w, http.StatusOK, map[string]string{"csrf": session.csrf, "username": a.currentUsername(), "version": buildVersion()})
 			return
 		}
 		next.ServeHTTP(w, r)
