@@ -27,6 +27,8 @@ type Options struct {
 	Admin          netip.AddrPort
 	ReservedTCP    netip.AddrPort
 	DefaultServers func(protocol string) []string
+	// AdminFunc 可选：管理地址可能在运行中改变时返回当前值，优先于 Admin。
+	AdminFunc func() netip.AddrPort
 }
 
 type View struct {

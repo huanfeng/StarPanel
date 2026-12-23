@@ -252,7 +252,7 @@ func (a *webApp) overviewSystem(now time.Time) overviewSystem {
 	if tlsMode == "" {
 		tlsMode = "none"
 	}
-	return overviewSystem{Listen: a.host, TLS: tlsMode, UptimeSeconds: int64(now.Sub(started).Seconds()),
+	return overviewSystem{Listen: a.listenHost(), TLS: tlsMode, UptimeSeconds: int64(now.Sub(started).Seconds()),
 		Version: buildVersion(), Time: now}
 }
 

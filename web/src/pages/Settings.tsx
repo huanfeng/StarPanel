@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Button, Card, Field, Input, Switch, TopBar, useConfirm } from '@star/ui'
 import { Tabs } from '../components/Tabs'
 import { api } from '../lib/api'
+import { AccessSettings } from './AccessSettings'
 import { ProxySettings } from './ProxySettings'
 
 interface Feature {
@@ -196,15 +197,15 @@ function Account() {
   )
 }
 
-type Tab = 'features' | 'proxies' | 'account'
+type Tab = 'features' | 'proxies' | 'access' | 'account'
 
 export default function SettingsPage() {
   const [params, setParams] = useSearchParams()
   const requested = params.get('tab')
-  const tab: Tab = requested === 'account' || requested === 'proxies' ? requested : 'features'
+  const tab: Tab = requested === 'account' || requested === 'access' || requested === 'proxies' ? requested : 'features'
   return (
     <div className="mx-auto grid w-full max-w-4xl gap-4 p-4 sm:p-6">
-      <TopBar title="设置" desc="开启或关闭各项功能,管理下载代理和登录账号。" />
+      <TopBar title="设置" desc="开启或关闭各项功能,管理下载代理、访问端口和登录账号。" />
       <Tabs
         id="settings"
         value={tab}
@@ -212,11 +213,12 @@ export default function SettingsPage() {
         items={[
           { value: 'features', label: '功能开关' },
           { value: 'proxies', label: '下载代理' },
+          { value: 'access', label: '访问端口' },
           { value: 'account', label: '账号' },
         ]}
       />
       <div role="tabpanel" id={`settings-${tab}`} aria-labelledby={`settings-tab-${tab}`}>
-        {tab === 'features' ? <Features /> : tab === 'proxies' ? <ProxySettings /> : <Account />}
+        {tab === 'features' ? <Features /> : tab === 'proxies' ? <ProxySettings /> : tab === 'access' ? <AccessSettings /> : <Account />}
       </div>
     </div>
   )

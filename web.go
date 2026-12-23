@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"starpanel/internal/acme"
 	"starpanel/internal/ddns"
 	"starpanel/internal/easytier"
+	"starpanel/internal/mgmtweb"
 	"starpanel/internal/outbound"
 	"starpanel/internal/proxy"
 	"starpanel/internal/publish"
@@ -111,17 +113,20 @@ const (
 )
 
 type webApp struct {
-	ctx      context.Context
-	cfg      webConfig
-	socket   *net.UDPConn
-	featMu   sync.RWMutex
-	features *featureHub
-	rules    *rules.Manager
-	ddns     *ddns.Manager
-	proxy    *proxy.Manager
-	acme     *acme.Manager
-	easytier *easytier.Manager
-	outbound *outbound.Store
+	mgmt         *mgmtweb.Server // HTTPS 直连时运行监听；其他部署方式为 nil
+	webPortsPath string
+	handler      http.Handler
+	ctx          context.Context
+	cfg          webConfig
+	socket       *net.UDPConn
+	featMu       sync.RWMutex
+	features     *featureHub
+	rules        *rules.Manager
+	ddns         *ddns.Manager
+	proxy        *proxy.Manager
+	acme         *acme.Manager
+	easytier     *easytier.Manager
+	outbound     *outbound.Store
 	// netSocket 是 starpanel-net 的 Unix socket 路径，由它创建虚拟网卡。
 	netSocket string
 	started   time.Time
@@ -308,6 +313,26 @@ func runWeb(ctx context.Context, args []string) error {
 		return err
 	}
 	defer listener.Close()
+	// 网页中保存的端口只在 HTTPS 直连时生效；回环 HTTP 与反向代理之后的部署保持启动参数。
+	webPortsPath := *rulesFile + ".web.json"
+	managed := *cert != "" && *publicURL == ""
+	var ports webPorts
+	if managed {
+		if ports, err = loadWebPorts(webPortsPath); err != nil {
+			return fmt.Errorf("load web ports: %w", err)
+		}
+		if saved := ports.Port; saved != 0 && saved != listener.Addr().(*net.TCPAddr).Port {
+			next, err := net.Listen("tcp", net.JoinHostPort(ip.String(), strconv.Itoa(saved)))
+			if err != nil {
+				// 不能因为端口被别的服务占用而进不去管理界面。
+				log.Printf("无法监听网页中设置的端口 %d：%s；暂用启动参数 %s", saved, mgmtweb.Explain(err), *listen)
+			} else {
+				listener.Close()
+				listener = next
+				defer next.Close()
+			}
+		}
+	}
 	csrf, err := punch.NewPairCode()
 	if err != nil {
 		return err
@@ -366,6 +391,15 @@ func runWeb(ctx context.Context, args []string) error {
 		log.Printf("TCP mapping listening on %s, forwarding to %s", mapper.Addr(), cfg.tcp.Target)
 	}
 	admin, _ := netip.ParseAddrPort(listener.Addr().String())
+	var mgmt *mgmtweb.Server
+	if managed {
+		pair, err := tls.LoadX509KeyPair(*cert, *keyFile)
+		if err != nil {
+			return fmt.Errorf("load management certificate: %w", err)
+		}
+		mgmt = mgmtweb.New(ip.String(), &pair, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { app.handler.ServeHTTP(w, r) }))
+		app.mgmt, app.webPortsPath = mgmt, webPortsPath
+	}
 	// 每个功能只在开启时才创建管理器；关闭时没有协程、监听或定时器。
 	if app.features, err = openFeatureHub(*rulesFile + ".features.json"); err != nil {
 		return err
@@ -373,6 +407,16 @@ func runWeb(ctx context.Context, args []string) error {
 	app.registerFeatures(jobCtx, rules.Options{
 		Path: *rulesFile, VerifyKey: cfg.accessKey, WebhookToken: cfg.token,
 		Admin: admin, ReservedTCP: legacyTCP, DefaultServers: settings.Servers,
+		AdminFunc: func() netip.AddrPort {
+			if mgmt == nil {
+				return admin
+			}
+			current, _ := netip.ParseAddrPort(mgmt.Addr())
+			if !current.IsValid() || current.Port() == 0 {
+				return admin
+			}
+			return current
+		},
 	}, *rulesFile)
 	if err = app.features.StartEnabled(); err != nil {
 		return err
@@ -411,10 +455,20 @@ func runWeb(ctx context.Context, args []string) error {
 		if *cert != "" {
 			scheme = "https"
 		}
-		origin = scheme + "://" + app.host
+		origin = scheme + "://" + listener.Addr().String()
 	}
 	log.Printf("StarPanel listening on %s, open %s/", listener.Addr(), origin)
-	return serveHTTP(ctx, listener, app.routes(), *cert, *keyFile)
+	if mgmt == nil {
+		return serveHTTP(ctx, listener, app.routes(), *cert, *keyFile)
+	}
+	// 由 mgmtweb 接管监听：关闭启动时占位的监听，再按同一端口打开，之后端口可在运行中修改。
+	mgmtPort := listener.Addr().(*net.TCPAddr).Port
+	app.handler = app.routes()
+	listener.Close()
+	if err := mgmt.Start(mgmtPort); err != nil {
+		return err
+	}
+	return mgmt.Wait(ctx)
 }
 
 func (a *webApp) routes() http.Handler {
@@ -422,6 +476,7 @@ func (a *webApp) routes() http.Handler {
 	// 新版前端（web/dist）兜底所有页面路径；具体的接口路由优先匹配。
 	mux.Handle("GET /", spaHandler())
 	a.overviewRoutes(mux)
+	a.webPortRoutes(mux)
 	a.systemRoutes(mux)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/vnd.microsoft.icon")
@@ -473,7 +528,7 @@ func (a *webApp) routes() http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if r.Host != a.host {
+		if !a.allowedHost(r.Host) {
 			http.Error(w, "invalid Host", http.StatusForbidden)
 			return
 		}

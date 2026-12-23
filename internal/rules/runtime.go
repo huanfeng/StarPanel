@@ -209,11 +209,19 @@ func (m *Manager) listenEndpoint(rule Rule) (netip.AddrPort, string, error) {
 	return netip.AddrPort{}, rule.Interface, fmt.Errorf("本地监听地址或网卡暂时没有可用的 %s", familyName)
 }
 
+func (m *Manager) admin() netip.AddrPort {
+	if m.opts.AdminFunc != nil {
+		return m.opts.AdminFunc()
+	}
+	return m.opts.Admin
+}
+
 func (m *Manager) claim(protocol string, endpoint netip.AddrPort) (func(), error) {
 	key := binding{protocol, endpoint}
+	admin := m.admin()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.bindings[key] || (protocol == "tcp" && (endpoint == m.opts.Admin || endpoint == m.opts.ReservedTCP)) {
+	if m.bindings[key] || (protocol == "tcp" && (endpoint == admin || endpoint == m.opts.ReservedTCP)) {
 		return nil, fmt.Errorf("%s %s 已由其他规则或管理服务使用", protocol, endpoint)
 	}
 	m.bindings[key] = true
@@ -275,7 +283,7 @@ func (m *Manager) target(ctx context.Context, rule Rule) (string, error) {
 	var chosen netip.Addr
 	for _, ip := range addrs {
 		ip = ip.Unmap()
-		if rule.Protocol == "tcp" && ip == m.opts.Admin.Addr().Unmap() && uint16(portNumber) == m.opts.Admin.Port() {
+		if rule.Protocol == "tcp" && ip == m.admin().Addr().Unmap() && uint16(portNumber) == m.admin().Port() {
 			return "", errors.New("转发目标不能指向管理界面")
 		}
 		if ip.IsValid() && !ip.IsUnspecified() && (!chosen.IsValid() || ip.Is4() && !chosen.Is4()) {
