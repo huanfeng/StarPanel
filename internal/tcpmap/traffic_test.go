@@ -52,8 +52,17 @@ func TestForwardingCountsTrafficAndConnections(t *testing.T) {
 	if _, err := io.ReadFull(client, reply); err != nil {
 		t.Fatal(err)
 	}
-	if s := counters.Snapshot(); s.Active != 1 || s.Total != 1 || s.BytesIn != 4 || s.BytesOut != 9 {
-		t.Fatalf("while open: %+v", s)
+	// 出站字节在写给客户端之后才累加，客户端收到回复时可能还没记上
+	counted := time.Now().Add(2 * time.Second)
+	for {
+		s := counters.Snapshot()
+		if s.Active == 1 && s.Total == 1 && s.BytesIn == 4 && s.BytesOut == 9 {
+			break
+		}
+		if time.Now().After(counted) {
+			t.Fatalf("while open: %+v", s)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	_ = client.Close()
 	deadline := time.Now().Add(2 * time.Second)
